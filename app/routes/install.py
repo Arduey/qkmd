@@ -11,17 +11,6 @@ from ..templating import render
 router = APIRouter()
 
 
-def _guard() -> None:
-    """已安装就跳走，安装向导只走一次。"""
-    if config.is_installed():
-        raise _Redirect("/admin")
-
-
-class _Redirect(Exception):
-    def __init__(self, to: str) -> None:
-        self.to = to
-
-
 @router.get("/install", include_in_schema=False)
 async def install_page(request: Request) -> Response:
     if config.is_installed():
@@ -78,7 +67,6 @@ async def install_submit(
     except Exception as exc:  # pragma: no cover - 依赖具体数据库
         return fail(f"建表失败：{exc}")
 
-    config.save({"db_pending": False})
     return render(
         "install.html",
         request=request,
