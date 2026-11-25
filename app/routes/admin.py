@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from .. import config, db, qkapi, render, security
 from ..errors import NeedLogin
 from ..models import AdminUser, Document
+from ..sitesettings import footer as _footer, scale as _scale, site as _site, width as _width
 from ..templating import current_user, render as render_tpl
 
 router = APIRouter()
@@ -35,21 +36,6 @@ def get_db() -> Session:
 
 DB = Annotated[Session, Depends(get_db)]
 User = Annotated[str, Depends(require_user)]
-
-
-def _site() -> dict:
-    return config.load().get("site", {})
-
-
-def _width() -> int:
-    try:
-        return max(360, min(2400, int(_site().get("image_width") or 900)))
-    except (TypeError, ValueError):
-        return 900
-
-
-def _footer() -> str:
-    return str(_site().get("footer") or "")
 
 
 # ---------- 登录 / 退出 ----------
@@ -103,6 +89,7 @@ def admin_index(request: Request, db_s: DB, user: User) -> Response:
         docs=docs,
         base_url=base,
         width=_width(),
+        scale=_scale(),
         title_ttl=qkapi.TITLE_TTL_SECONDS // 60,
     )
 
@@ -118,6 +105,7 @@ def admin_new(request: Request, user: User) -> Response:
         action_id="",
         content="",
         width=_width(),
+        scale=_scale(),
         footer=_footer(),
         is_new=True,
         base_url=str(request.base_url).rstrip("/"),
@@ -136,6 +124,7 @@ def admin_edit(request: Request, db_s: DB, user: User, action_id: str) -> Respon
         action_id=action_id,
         content=doc.content if doc else "",
         width=_width(),
+        scale=_scale(),
         footer=_footer(),
         is_new=doc is None,
         base_url=str(request.base_url).rstrip("/"),
@@ -184,6 +173,7 @@ def admin_settings(request: Request, user: User, saved: int = Query(0)) -> Respo
         title="设置",
         active="settings",
         width=_width(),
+        scale=_scale(),
         footer=_footer(),
         brand=str(_site().get("brand") or ""),
         saved=bool(saved),
@@ -197,12 +187,23 @@ def admin_settings_save(
     db_s: DB,
     user: User,
     image_width: int = Form(...),
+    image_scale: int = Form(2),
     footer: str = Form(""),
     brand: str = Form(""),
     new_password: str = Form(""),
 ) -> Response:
-    width = max(360, min(2400, int(image_width)))
-    config.save({"site": {"image_width": width, "footer": footer, "brand": brand.strip()}})
+    width = max(render.MIN_WIDTH, min(render.MAX_WIDTH, int(image_width)))
+    scale = max(render.MIN_SCALE, min(render.MAX_SCALE, int(image_scale)))
+    config.save(
+        {
+            "site": {
+                "image_width": width,
+                "image_scale": scale,
+                "footer": footer,
+                "brand": brand.strip(),
+            }
+        }
+    )
 
     if new_password.strip():
         if len(new_password) < 6:
@@ -212,6 +213,7 @@ def admin_settings_save(
                 title="设置",
                 active="settings",
                 width=width,
+                scale=scale,
                 footer=footer,
                 brand=brand,
                 saved=False,
@@ -290,7 +292,9 @@ def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Response:
     doc = db_s.get(Document, action_id)
     content = doc.content if doc is not None else ""
     return Response(
-        content=render.render_markdown(action_id, content, _width(), _footer()),
+        content=render.render_markdown(
+            action_id, content, _width(), _footer(), scale_factor=_scale()
+        ),
         media_type="image/png",
         headers={"Cache-Control": "no-store"},
     )
@@ -298,7 +302,9 @@ def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Response:
 
 @router.post("/admin/preview")
 def preview(request: Request, user: User, content: str = Form("")) -> Response:
-    return _png(render.render_markdown("__preview__", content, _width(), _footer()))
+    return _png(
+        render.render_markdown("__preview__", content, _width(), _footer(), scale_factor=_scale())
+    )
 
 
 @router.post("/admin/preview-body")
@@ -308,7 +314,9 @@ def preview_body(
     content: Annotated[str, Body(embed=True)] = "",
 ) -> Response:
     """给编辑器实时预览用（JSON 请求体）。"""
-    return _png(render.render_markdown("__preview__", content, _width(), _footer()))
+    return _png(
+        render.render_markdown("__preview__", content, _width(), _footer(), scale_factor=_scale())
+    )
 
 
 def _png(data: bytes) -> Response:

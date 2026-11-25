@@ -44,7 +44,7 @@
       <div class="head">
         <span>实时预览</span>
         <span style="flex:1"></span>
-        <span class="muted" id="preview-stat">宽度 {{ width }}px</span>
+        <span class="muted" id="preview-stat">宽度 {{ width }}px × {{ scale }}x</span>
       </div>
       <div class="preview" id="preview">
         <div class="status">输入内容后自动预览</div>
@@ -107,7 +107,7 @@
         if (old) URL.revokeObjectURL(old.src);
         preview.innerHTML = '';
         preview.appendChild(img);
-        stat.textContent = '宽度 ' + img.naturalWidth + 'px · 高 ' + img.naturalHeight + 'px';
+        stat.textContent = '显示 ' + {{ width }} + 'px · 出图 ' + img.naturalWidth + '×' + img.naturalHeight + 'px';
       };
       img.src = url;
     } catch (err) {

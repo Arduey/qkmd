@@ -64,7 +64,17 @@
   <div class="field">
     <label for="image_width">图片宽度（px）</label>
     <input id="image_width" name="image_width" type="number" value="{{ form.image_width or 900 }}" min="360" max="2400" required>
-    <div class="hint">所有文档渲染出的 PNG 宽度。之后可在「设置」里改。</div>
+    <div class="hint">显示宽度，决定每行排多少字。之后可在「设置」里改。</div>
+  </div>
+  <div class="field">
+    <label for="image_scale">高清倍数</label>
+    <select id="image_scale" name="image_scale">
+      <option value="1">1× — 体积最小，放大看会发虚</option>
+      <option value="2" selected>2× — 推荐，清晰度与体积平衡</option>
+      <option value="3">3× — 更清晰，文件更大</option>
+      <option value="4">4× — 最清晰，体积最大</option>
+    </select>
+    <div class="hint">只提高像素密度，排版比例不变，图片会更锐利。之后可在「设置」里改。</div>
   </div>
   <div class="field">
     <label for="footer">文末固定内容</label>

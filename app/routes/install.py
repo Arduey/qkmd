@@ -83,6 +83,7 @@ def install_finish(
     username: str = Form(...),
     user_password: str = Form(...),
     image_width: int = Form(900),
+    image_scale: int = Form(2),
     footer: str = Form(""),
     brand: str = Form(""),
 ) -> Response:
@@ -96,11 +97,14 @@ def install_finish(
         return render("install.html", request=request, title="安装向导", step=2, error="密码至少 6 位。", form={}, status_code=400)
     if not 360 <= int(image_width) <= 2400:
         return render("install.html", request=request, title="安装向导", step=2, error="图片宽度需在 360–2400 之间。", form={}, status_code=400)
+    if not 1 <= int(image_scale) <= 4:
+        return render("install.html", request=request, title="安装向导", step=2, error="高清倍数需在 1–4 之间。", form={}, status_code=400)
 
     config.save(
         {
             "site": {
                 "image_width": int(image_width),
+                "image_scale": int(image_scale),
                 "footer": footer,
                 "brand": brand.strip(),
             }

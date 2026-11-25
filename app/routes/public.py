@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from .. import config, db, render
 from ..models import Document
+from ..sitesettings import footer as _footer, scale as _scale, width as _width
 
 router = APIRouter()
 
@@ -19,23 +20,8 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLACEHOLDER = "# 内容暂未创建"
 
 
-def _site() -> dict:
-    return config.load().get("site", {})
-
-
-def _width() -> int:
-    try:
-        return max(360, min(2400, int(_site().get("image_width") or 900)))
-    except (TypeError, ValueError):
-        return 900
-
-
-def _footer() -> str:
-    return str(_site().get("footer") or "")
-
-
 def placeholder_image() -> bytes:
-    return render.render_markdown("__missing__", PLACEHOLDER, _width(), _footer())
+    return render.render_markdown("__missing__", PLACEHOLDER, _width(), _footer(), scale_factor=_scale())
 
 
 def _png(data: bytes, etag: str | None = None) -> Response:
@@ -68,11 +54,14 @@ def document_image(request: Request, action_id: str) -> Response:
         # 数据库暂时不可用时也要能出图，按「内容暂未创建」处理
         content = ""
 
-    width, footer = _width(), _footer()
-    etag = render.cache_key(action_id, content, width, footer)[:32]
+    width, footer, scale = _width(), _footer(), _scale()
+    # 倍数必须进 ETag，否则改倍数后客户端仍拿旧图
+    etag = render.cache_key(action_id, content, width, footer, scale)[:32]
 
     inm = request.headers.get("if-none-match")
     if inm and inm.strip('"') == etag:
         return Response(status_code=304, headers={"ETag": f'"{etag}"', "Cache-Control": "public, max-age=60"})
 
-    return _png(render.render_markdown(action_id, content, width, footer), etag)
+    return _png(
+        render.render_markdown(action_id, content, width, footer, scale_factor=scale), etag
+    )

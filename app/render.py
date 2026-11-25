@@ -23,6 +23,14 @@ BASE_WIDTH = 900
 MIN_WIDTH = 360
 MAX_WIDTH = 2400
 
+# 高清倍数：宽度表示「显示宽度」，倍数只提高像素密度，版式比例不变。
+# 1x 时正文 16px（高分屏放大看会发虚），2x 出图 1800px 但看上去仍是 900px 的版式。
+DEFAULT_SCALE = 2
+MIN_SCALE = 1
+MAX_SCALE = 4
+# 输出画布的硬上限，防止 2400px × 4x 渲出 9600px 的巨图把内存打爆
+MAX_CANVAS_WIDTH = 6000
+
 _cache: dict[str, bytes] = {}
 _CACHE_MAX = 96
 # 结果缓存在线程池里会被并发读写，Pillow 渲染本身也必须串行化保护字体的度量状态
@@ -99,12 +107,19 @@ def flatten(spans: list[mdparse.Span]) -> list[Word]:
 
 
 class Layout:
-    def __init__(self, width: int, theme: Theme | None = None) -> None:
+    def __init__(self, width: int, theme: Theme | None = None, scale_factor: int = 1) -> None:
         self.theme = theme or Theme()
+        # width 是「显示宽度」，scale_factor 是高清倍数：
+        # 版式按 width 排（每行字数不变），像素按 width × factor 出
         self.width = max(MIN_WIDTH, min(MAX_WIDTH, int(width)))
-        self.scale = self.width / BASE_WIDTH
-        self.pad = round(34 * self.scale)
-        self.content_w = self.width - 2 * self.pad
+        self.factor = max(MIN_SCALE, min(MAX_SCALE, int(scale_factor)))
+        self.canvas_w = min(MAX_CANVAS_WIDTH, self.width * self.factor)
+        # 实际生效倍数（可能被画布上限压回）
+        self.effective_factor = self.canvas_w / self.width
+        # 所有尺寸都乘这个：既包含显示比例，也包含高清倍数
+        self.scale = self.canvas_w / BASE_WIDTH
+        self.pad = 34 * self.scale
+        self.content_w = self.canvas_w - 2 * self.pad
         self.ops: list[Op] = []
         self.y = float(self.pad)
         self._fb = book()
@@ -483,7 +498,7 @@ class Layout:
     def render(self) -> bytes:
         pad_bottom = self.pad
         total_h = int(round(self.y + pad_bottom))
-        img = Image.new("RGB", (self.width, total_h), self.theme.page_bg)
+        img = Image.new("RGB", (int(self.canvas_w), total_h), self.theme.page_bg)
         draw = ImageDraw.Draw(img)
         fb = self._fb
         for op in self.ops:
@@ -511,7 +526,7 @@ class Layout:
         return buf.getvalue()
 
 
-def cache_key(action_id: str, content: str, width: int, footer: str) -> str:
+def cache_key(action_id: str, content: str, width: int, footer: str, scale_factor: int = 1) -> str:
     h = hashlib.sha256()
     h.update(action_id.encode("utf-8"))
     h.update(b"\x00")
@@ -520,6 +535,9 @@ def cache_key(action_id: str, content: str, width: int, footer: str) -> str:
     h.update(str(width).encode())
     h.update(b"\x00")
     h.update(footer.encode("utf-8"))
+    h.update(b"\x00")
+    # 倍数不同输出像素不同，必须进缓存键
+    h.update(str(scale_factor).encode())
     return h.hexdigest()
 
 
@@ -529,14 +547,19 @@ def render_markdown(
     width: int,
     footer: str = "",
     *,
+    scale_factor: int = DEFAULT_SCALE,
     use_cache: bool = True,
 ) -> bytes:
     """把文档（正文 + 固定文末）渲染为 PNG 字节。
 
+    width 是「显示宽度」，scale_factor 是高清倍数：倍数只提高像素密度，
+    版式比例（字号/行宽/每行字数）不变，所以放大倍数不会让排版变形，
+    只是让图片在放大展示或高分屏上更清晰。
+
     同步 CPU 密集操作，必须在线程池里调用（路由用同步 def 即可），
     否则会阻塞事件循环，让同一个 worker 上的其它请求排队。
     """
-    key = cache_key(action_id, content, width, footer)
+    key = cache_key(action_id, content, width, footer, scale_factor)
     if use_cache:
         with _lock:
             hit = _cache.get(key)
@@ -549,7 +572,7 @@ def render_markdown(
     if tail:
         blocks = blocks + [mdparse.HR()] + mdparse.parse(tail)
 
-    layout = Layout(width)
+    layout = Layout(width, scale_factor=scale_factor)
     layout.blocks(blocks, layout.pad, layout.content_w)
     png = layout.render()
 

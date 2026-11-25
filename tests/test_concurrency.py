@@ -18,6 +18,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import render  # noqa: E402
+from app.render import DEFAULT_SCALE  # noqa: E402
 
 MD = """# 并发渲染测试
 
@@ -59,7 +60,8 @@ def test_concurrent_renders_are_deterministic():
     # 同宽度必须产出完全一致的结果
     by_width: dict[int, set[str]] = {}
     for width, digest, px_w, px_h in results:
-        assert px_w == width  # 宽度没被别的线程串改
+        # 出图像素 = 显示宽度 × 默认高清倍数；重点是不同线程间没串改
+        assert px_w == width * DEFAULT_SCALE
         by_width.setdefault(width, set()).add(digest)
 
     for width, digests in by_width.items():
@@ -112,4 +114,4 @@ def test_concurrent_widths_stay_independent(width: int):
         results = list(ex.map(_render, tasks))
 
     for px_width, _, out_w, _ in results:
-        assert out_w == px_width
+        assert out_w == px_width * DEFAULT_SCALE

@@ -111,7 +111,9 @@ def test_preview_uses_site_width_and_footer(client):
     r = client.post("/admin/preview", data={"content": "# 预览"})
     assert r.status_code == 200
     img = Image.open(io.BytesIO(r.content))
-    assert img.width == 800
+    # 默认高清倍数下，出图像素 = 显示宽度 × 倍数
+    from app.render import DEFAULT_SCALE
+    assert img.width == 800 * DEFAULT_SCALE
 
 
 def test_settings_save_applies_to_new_renders(client):
@@ -129,7 +131,8 @@ def test_settings_save_applies_to_new_renders(client):
 
     _save(client, UUID, "正文")
     img = Image.open(io.BytesIO(client.get(f"/admin/thumb/{UUID}").content))
-    assert img.width == 640
+    from app.render import DEFAULT_SCALE
+    assert img.width == 640 * DEFAULT_SCALE
 
 
 def test_settings_password_change(client):

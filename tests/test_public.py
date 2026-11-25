@@ -59,7 +59,8 @@ def test_returns_png_at_plain_path(client):
     assert r.status_code == 200
     assert r.headers["content-type"] == "image/png"
     img = Image.open(io.BytesIO(r.content))
-    assert img.width == 720
+    from app.render import DEFAULT_SCALE
+    assert img.width == 720 * DEFAULT_SCALE
     assert img.height > 100
 
 
@@ -69,7 +70,8 @@ def test_missing_document_returns_placeholder_image(client):
     assert r.status_code == 200
     assert r.headers["content-type"] == "image/png"
     img = Image.open(io.BytesIO(r.content))
-    assert img.width == 720
+    from app.render import DEFAULT_SCALE
+    assert img.width == 720 * DEFAULT_SCALE
 
 
 def test_empty_content_returns_placeholder_image(client):
@@ -122,7 +124,8 @@ def test_width_setting_applies_to_public_image(client):
         data={"image_width": "480", "footer": "", "brand": "", "new_password": ""},
     )
     img = Image.open(io.BytesIO(client.get(f"/{UUID}").content))
-    assert img.width == 480
+    from app.render import DEFAULT_SCALE
+    assert img.width == 480 * DEFAULT_SCALE
 
 
 def test_public_link_works_without_login(tmp_path, monkeypatch):

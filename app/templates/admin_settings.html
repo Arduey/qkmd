@@ -16,7 +16,22 @@
   <div class="field">
     <label for="image_width">图片宽度（px）</label>
     <input id="image_width" name="image_width" type="number" value="{{ width }}" min="360" max="2400" required>
-    <div class="hint">360–2400。所有文档的 PNG 宽度都按此值输出，文字与间距等比缩放。</div>
+    <div class="hint">360–2400，指<strong>显示宽度</strong>。版式按这个宽度排（决定每行多少字）。</div>
+  </div>
+  <div class="field">
+    <label for="image_scale">高清倍数</label>
+    <select id="image_scale" name="image_scale">
+      <option value="1" {% if scale == 1 %}selected{% endif %}>1× — 最小体积，放大看会发虚</option>
+      <option value="2" {% if scale == 2 %}selected{% endif %}>2× — 推荐，清晰度与体积平衡</option>
+      <option value="3" {% if scale == 3 %}selected{% endif %}>3× — 更清晰，文件更大</option>
+      <option value="4" {% if scale == 4 %}selected{% endif %}>4× — 最清晰，体积最大</option>
+    </select>
+    <div class="hint">
+      只提高像素密度，<strong>版式比例完全不变</strong>（每行字数、字号相对大小都不变），
+      只是图片看着更锐利。实际出图宽度 = 宽度 × 倍数 =
+      <strong>{{ width * scale }}px</strong>。
+      图片被放大展示或在高分屏上看觉得糊，就调高这里。
+    </div>
   </div>
   <div class="field">
     <label for="footer">文末固定内容</label>

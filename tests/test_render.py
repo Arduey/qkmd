@@ -47,7 +47,7 @@ def _open(png: bytes) -> Image.Image:
 
 
 def test_renders_png_with_requested_width():
-    png = render.render_markdown("a", SAMPLE, 900, "**文末**固定内容")
+    png = render.render_markdown("a", SAMPLE, 900, "**文末**固定内容", scale_factor=1)
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     img = _open(png)
     assert img.width == 900
@@ -56,13 +56,54 @@ def test_renders_png_with_requested_width():
 
 @pytest.mark.parametrize("width", [360, 600, 1200, 2400])
 def test_width_is_honoured(width: int):
-    img = _open(render.render_markdown(f"w{width}", SAMPLE, width, ""))
+    img = _open(render.render_markdown(f"w{width}", SAMPLE, width, "", scale_factor=1))
     assert img.width == width
 
 
 def test_width_is_clamped():
-    assert _open(render.render_markdown("lo", SAMPLE, 10, "")).width == render.MIN_WIDTH
-    assert _open(render.render_markdown("hi", SAMPLE, 9999, "")).width == render.MAX_WIDTH
+    assert _open(render.render_markdown("lo", SAMPLE, 10, "", scale_factor=1)).width == render.MIN_WIDTH
+    assert _open(render.render_markdown("hi", SAMPLE, 9999, "", scale_factor=1)).width == render.MAX_WIDTH
+
+
+# ---------- 高清倍数 ----------
+
+@pytest.mark.parametrize("factor", [1, 2, 3, 4])
+def test_scale_multiplies_pixels(factor: int):
+    """出图像素 = 显示宽度 × 倍数。"""
+    img = _open(render.render_markdown(f"s{factor}", SAMPLE, 600, "", scale_factor=factor))
+    assert img.width == 600 * factor
+
+
+def test_scale_keeps_layout_identical():
+    """倍数只提高像素密度，版式比例不变：放大 2x 后宽高比应一致。"""
+    a = _open(render.render_markdown("r", SAMPLE, 900, "", scale_factor=1))
+    b = _open(render.render_markdown("r", SAMPLE, 900, "", scale_factor=2))
+    assert b.width == a.width * 2
+    # 高度也应≈2倍（允许少量取整误差）
+    assert abs(b.height - a.height * 2) <= 4
+    # 宽高比一致 => 排版没有变形
+    assert abs(b.height / b.width - a.height / a.width) < 0.01
+
+
+def test_scale_is_clamped():
+    too_big = _open(render.render_markdown("c1", SAMPLE, 600, "", scale_factor=99))
+    assert too_big.width == 600 * render.MAX_SCALE
+
+    too_small = _open(render.render_markdown("c2", SAMPLE, 600, "", scale_factor=0))
+    assert too_small.width == 600 * render.MIN_SCALE
+
+
+def test_scale_respects_canvas_cap():
+    """超大宽度 × 大倍数不能渲出巨图，要有硬上限。"""
+    img = _open(render.render_markdown("cap", SAMPLE, 2400, "", scale_factor=4))
+    assert img.width <= render.MAX_CANVAS_WIDTH
+
+
+def test_default_scale_is_hd():
+    """默认就应该是高清，否则默认配置下放大看会模糊。"""
+    assert render.DEFAULT_SCALE >= 2
+    img = _open(render.render_markdown("d", SAMPLE, 900, ""))
+    assert img.width == 900 * render.DEFAULT_SCALE
 
 
 def test_empty_content_falls_back_to_placeholder():

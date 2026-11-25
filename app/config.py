@@ -32,6 +32,8 @@ DEFAULTS: dict[str, Any] = {
     "admin": {"username": "", "password_hash": ""},
     "site": {
         "image_width": 900,
+        # 高清倍数：1 最省流量但放大看会糊，2 是清晰度与体积的默认平衡点
+        "image_scale": 2,
         "footer": "",
         "brand": "",
     },
