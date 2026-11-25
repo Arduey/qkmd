@@ -33,3 +33,13 @@ def scale() -> int:
 
 def footer() -> str:
     return str(site().get("footer") or "")
+
+
+def default_theme() -> str:
+    """全局默认主题 id。未知值回退 default，不用手动修正配置。"""
+    raw = str(site().get("theme") or "").strip()
+    if not raw:
+        return "default"
+    from . import themes
+
+    return themes.resolve(raw)

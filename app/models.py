@@ -18,6 +18,8 @@ class Document(Base):
 
     action_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     content: Mapped[str] = mapped_column(Text, default="")
+    # 单篇样式覆盖；空表示跟随后台的全局默认主题
+    theme: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # 从 getquicker 抓到的动作名称，单独存一份，便于列表展示
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     title_fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

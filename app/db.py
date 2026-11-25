@@ -98,3 +98,36 @@ def create_all() -> None:
     from .models import Base
 
     Base.metadata.create_all(engine())
+    _migrate()
+
+
+# 轻量增量迁移：create_all 只建缺失的表，不会给已存在的表加列。
+# 线上装过旧版本后升级时，必须把新列补上，否则查询会直接报 Unknown column。
+_ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    # (表, 列, 列定义)
+    ("documents", "theme", "VARCHAR(32) NULL"),
+]
+
+
+def _migrate() -> None:
+    from sqlalchemy import inspect, text
+
+    eng = engine()
+    try:
+        insp = inspect(eng)
+        tables = set(insp.get_table_names())
+        dialect = eng.dialect.name
+        for table, column, ddl in _ADDED_COLUMNS:
+            if table not in tables:
+                continue
+            cols = {c["name"] for c in insp.get_columns(table)}
+            if column in cols:
+                continue
+            with eng.begin() as conn:
+                if dialect == "sqlite":
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+                else:
+                    conn.execute(text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {ddl}"))
+    except Exception:
+        # 迁移失败不阻断启动：缺列只影响新功能，旧数据仍可访问
+        pass

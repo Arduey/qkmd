@@ -24,6 +24,15 @@
           {% if is_new %}从 Quicker 动作详情页地址栏取；保存后不可修改。{% else %}动作 id 保存后不可修改。{% endif %}
         </div>
       </div>
+      <div class="field" style="margin:0;flex:0 0 15rem">
+        <label for="theme">卡片样式</label>
+        <select id="theme" name="theme">
+          <option value="">跟随默认（{{ default_theme }}）</option>
+          {% for tid, tname, tdesc in theme_choices %}
+          <option value="{{ tid }}" {% if theme == tid %}selected{% endif %}>{{ tname }}</option>
+          {% endfor %}
+        </select>
+      </div>
       <div class="field" style="margin:0;flex:0 0 auto">
         <button class="btn ghost" type="button" id="btn-open" {% if not action_id %}disabled{% endif %}>打开图片</button>
       </div>
@@ -95,7 +104,7 @@
       var resp = await fetch('/admin/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ content: ta.value })
+        body: new URLSearchParams({ content: ta.value, theme: themeSel ? themeSel.value : '' })
       });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       var blob = await resp.blob();
@@ -123,7 +132,9 @@
     timer = setTimeout(doPreview, 420);
   }
 
+  var themeSel = document.getElementById('theme');
   ta.addEventListener('input', function () { updateCounts(); schedule(); });
+  if (themeSel) { themeSel.addEventListener('change', doPreview); }
   aid.addEventListener('input', updateLink);
   openBtn.addEventListener('click', function () {
     var v = (aid.value || '').trim();
@@ -139,7 +150,11 @@
       var resp = await fetch('/admin/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ action_id: aid.value.trim(), content: ta.value })
+        body: new URLSearchParams({
+          action_id: aid.value.trim(),
+          content: ta.value,
+          theme: themeSel ? themeSel.value : ''
+        })
       });
       var data = await resp.json();
       if (!resp.ok || !data.ok) throw new Error(data.error || data.detail || '保存失败');

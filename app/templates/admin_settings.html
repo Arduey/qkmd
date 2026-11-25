@@ -34,6 +34,17 @@
     </div>
   </div>
   <div class="field">
+    <label for="theme">默认卡片样式</label>
+    <select id="theme" name="theme">
+      {% for tid, tname, tdesc in theme_choices %}
+      <option value="{{ tid }}" {% if theme == tid %}selected{% endif %}>{{ tname }} — {{ tdesc }}</option>
+      {% endfor %}
+    </select>
+    <div class="hint">
+      所有文档的默认样式。单篇文档可在编辑页单独换样式，覆盖这里的设置。
+    </div>
+  </div>
+  <div class="field">
     <label for="footer">文末固定内容</label>
     <textarea id="footer" name="footer" rows="5"
               placeholder="支持 Markdown，会追加到每篇文档末尾">{{ footer }}</textarea>

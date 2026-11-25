@@ -1,0 +1,155 @@
+"""内置卡片主题。
+
+参考 md2card 的思路：同一份 Markdown，换一套样式就是另一种调性的卡片。
+这里把「CSS 能表达的样式」收敛成 Theme 的参数，用纯 Pillow 绘制实现。
+
+设计约束：
+* 所有尺寸写的是 CSS px，绘制时统一乘高清倍数，所以同一主题在
+  1x/2x/3x 下版式完全一致，只是像素更密（不会因为加宽/加倍数而变形）。
+* 只做静态样式（颜色/字号/间距/圆角/边框/渐变），不做 :hover 之类的交互态。
+"""
+from __future__ import annotations
+
+from .render import Theme
+
+# 主题 id -> (中文名, 一句话说明)
+THEME_META: dict[str, tuple[str, str]] = {
+    "default": ("简约白", "干净的通明白底，接近 GitHub 文档"),
+    "paper": ("纸感米黄", "暖白纸底 + 衬线标题，像书页"),
+    "dark": ("深色", "深灰底浅字，适合截图贴到 dark 界面"),
+    "magazine": ("杂志", "大标题 + 顶部色条，视觉冲击强"),
+    "mint": ("薄荷", "淡青底 + 绿色强调，清爽"),
+    "mono": ("黑白", "纯黑白灰，极简，适合正式说明"),
+}
+
+THEMES: dict[str, Theme] = {
+    "default": Theme(),
+    "paper": Theme(
+        page_bg="#fbf8f1",
+        card_bg="#fbf8f1",
+        fg="#3b352b",
+        fg_muted="#8a8070",
+        link="#a2673a",
+        heading_color="#2f2a22",
+        border="#ded5c4",
+        border_soft="#ebe4d7",
+        code_bg="#f3ece0",
+        code_fg="#4a4335",
+        quote_bar="#c9b998",
+        quote_fg="#7a7160",
+        quote_bg="#f5efe4",
+        table_head="#f3ece0",
+        table_zebra="#f8f3e9",
+        font_size=16.0,
+        line_height=1.75,
+        h1_size=28.0,
+        h2_size=23.0,
+        h3_size=19.5,
+        padding=38.0,
+        para_gap=15.0,
+    ),
+    "dark": Theme(
+        page_bg="#14161a",
+        card_bg="#14161a",
+        fg="#e6e8eb",
+        fg_muted="#9aa3ad",
+        link="#6cb6ff",
+        heading_color="#f2f4f7",
+        border="#2c3138",
+        border_soft="#22262c",
+        code_bg="#1c2026",
+        code_fg="#dfe3e8",
+        quote_bar="#3a4149",
+        quote_fg="#a9b2bc",
+        quote_bg="#1a1e24",
+        table_head="#1c2026",
+        table_zebra="#181c21",
+        font_size=16.0,
+        line_height=1.7,
+        padding=36.0,
+    ),
+    "magazine": Theme(
+        page_bg="#ffffff",
+        card_bg="#ffffff",
+        fg="#1a1a1a",
+        fg_muted="#6b6b6b",
+        link="#c0392b",
+        heading_color="#111111",
+        border="#e0e0e0",
+        border_soft="#eeeeee",
+        code_bg="#f5f5f5",
+        quote_bar="#c0392b",
+        quote_fg="#444444",
+        quote_bg="#fafafa",
+        table_head="#f5f5f5",
+        font_size=16.5,
+        line_height=1.72,
+        h1_size=36.0,
+        h2_size=26.0,
+        h3_size=20.5,
+        padding=44.0,
+        title_bar="#c0392b",
+        title_bar_height=6.0,
+        para_gap=16.0,
+    ),
+    "mint": Theme(
+        page_bg="#f2fbf7",
+        card_bg="#f2fbf7",
+        fg="#22443a",
+        fg_muted="#6c8d80",
+        link="#0f9d76",
+        heading_color="#14453a",
+        border="#cfe8dd",
+        border_soft="#e0f0e9",
+        code_bg="#e4f5ee",
+        code_fg="#1d4a3d",
+        quote_bar="#7fd1b3",
+        quote_fg="#4a7566",
+        quote_bg="#e9f7f1",
+        table_head="#e4f5ee",
+        table_zebra="#eef9f4",
+        font_size=16.0,
+        line_height=1.68,
+        padding=36.0,
+    ),
+    "mono": Theme(
+        page_bg="#ffffff",
+        card_bg="#ffffff",
+        fg="#111111",
+        fg_muted="#777777",
+        link="#111111",
+        heading_color="#000000",
+        border="#d8d8d8",
+        border_soft="#e8e8e8",
+        code_bg="#f4f4f4",
+        code_fg="#111111",
+        quote_bar="#bbbbbb",
+        quote_fg="#555555",
+        quote_bg="#fafafa",
+        table_head="#f4f4f4",
+        font_size=16.0,
+        line_height=1.65,
+        h1_size=28.0,
+        h2_size=22.0,
+        h3_size=18.5,
+        padding=34.0,
+    ),
+}
+
+DEFAULT_THEME = "default"
+
+
+def get(name: str | None) -> Theme:
+    """按 id 取主题，未知 id 回退默认。"""
+    return THEMES.get((name or "").strip() or DEFAULT_THEME, THEMES[DEFAULT_THEME])
+
+
+def resolve(name: str | None) -> str:
+    """把任意输入规整成合法主题 id。"""
+    key = (name or "").strip()
+    return key if key in THEMES else DEFAULT_THEME
+
+
+def choices() -> list[tuple[str, str, str]]:
+    """给模板下拉框用：[(id, 中文名, 说明)]。"""
+    return [(k, *THEME_META.get(k, (k, ""))) for k in THEMES]

@@ -10,10 +10,16 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import config, db, qkapi, render, security
+from .. import config, db, qkapi, render, security, themes
 from ..errors import NeedLogin
 from ..models import AdminUser, Document
-from ..sitesettings import footer as _footer, scale as _scale, site as _site, width as _width
+from ..sitesettings import (
+    default_theme as _default_theme,
+    footer as _footer,
+    scale as _scale,
+    site as _site,
+    width as _width,
+)
 from ..templating import current_user, render as render_tpl
 
 router = APIRouter()
@@ -106,6 +112,9 @@ def admin_new(request: Request, user: User) -> Response:
         content="",
         width=_width(),
         scale=_scale(),
+        theme="",
+        default_theme=_default_theme(),
+        theme_choices=themes.choices(),
         footer=_footer(),
         is_new=True,
         base_url=str(request.base_url).rstrip("/"),
@@ -125,6 +134,9 @@ def admin_edit(request: Request, db_s: DB, user: User, action_id: str) -> Respon
         content=doc.content if doc else "",
         width=_width(),
         scale=_scale(),
+        theme=(doc.theme or "") if doc else "",
+        default_theme=_default_theme(),
+        theme_choices=themes.choices(),
         footer=_footer(),
         is_new=doc is None,
         base_url=str(request.base_url).rstrip("/"),
@@ -139,17 +151,23 @@ def admin_save(
     user: User,
     action_id: str = Form(""),
     content: str = Form(""),
+    theme: str = Form(""),
 ) -> Response:
     aid = action_id.strip()
     if not ACTION_ID_RE.match(aid):
         return JSONResponse({"ok": False, "error": "动作 id 只能包含字母、数字、点、下划线和连字符，且不能以符号开头。"}, status_code=400)
 
+    # 空字符串表示「跟随全局默认主题」
+    picked = theme.strip()
+    saved_theme = themes.resolve(picked) if picked else None
+
     doc = db_s.get(Document, aid)
     if doc is None:
-        doc = Document(action_id=aid, content=content, title=None)
+        doc = Document(action_id=aid, content=content, title=None, theme=saved_theme)
         db_s.add(doc)
     else:
         doc.content = content
+        doc.theme = saved_theme
     doc.updated_at = datetime.now()
     db_s.flush()
     return JSONResponse({"ok": True, "action_id": aid, "created": doc.created_at is not None})
@@ -174,6 +192,8 @@ def admin_settings(request: Request, user: User, saved: int = Query(0)) -> Respo
         active="settings",
         width=_width(),
         scale=_scale(),
+        theme=_default_theme(),
+        theme_choices=themes.choices(),
         footer=_footer(),
         brand=str(_site().get("brand") or ""),
         saved=bool(saved),
@@ -188,6 +208,7 @@ def admin_settings_save(
     user: User,
     image_width: int = Form(...),
     image_scale: int = Form(2),
+    theme: str = Form("default"),
     footer: str = Form(""),
     brand: str = Form(""),
     new_password: str = Form(""),
@@ -199,6 +220,7 @@ def admin_settings_save(
             "site": {
                 "image_width": width,
                 "image_scale": scale,
+                "theme": themes.resolve(theme),
                 "footer": footer,
                 "brand": brand.strip(),
             }
@@ -214,6 +236,8 @@ def admin_settings_save(
                 active="settings",
                 width=width,
                 scale=scale,
+                theme=themes.resolve(theme),
+                theme_choices=themes.choices(),
                 footer=footer,
                 brand=brand,
                 saved=False,
@@ -291,20 +315,40 @@ def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Response:
     """列表里的缩略预览：和公开链接同一套渲染，但不吃客户端缓存。"""
     doc = db_s.get(Document, action_id)
     content = doc.content if doc is not None else ""
+    theme_name = themes.resolve((doc.theme if doc else None) or _default_theme())
     return Response(
         content=render.render_markdown(
-            action_id, content, _width(), _footer(), scale_factor=_scale()
+            action_id,
+            content,
+            _width(),
+            _footer(),
+            scale_factor=_scale(),
+            theme=themes.get(theme_name),
+            theme_name=theme_name,
         ),
         media_type="image/png",
         headers={"Cache-Control": "no-store"},
     )
 
 
-@router.post("/admin/preview")
-def preview(request: Request, user: User, content: str = Form("")) -> Response:
-    return _png(
-        render.render_markdown("__preview__", content, _width(), _footer(), scale_factor=_scale())
+def _render_preview(content: str, theme: str) -> bytes:
+    name = themes.resolve(theme.strip() or _default_theme())
+    return render.render_markdown(
+        "__preview__",
+        content,
+        _width(),
+        _footer(),
+        scale_factor=_scale(),
+        theme=themes.get(name),
+        theme_name=name,
     )
+
+
+@router.post("/admin/preview")
+def preview(
+    request: Request, user: User, content: str = Form(""), theme: str = Form("")
+) -> Response:
+    return _png(_render_preview(content, theme))
 
 
 @router.post("/admin/preview-body")
@@ -312,11 +356,10 @@ def preview_body(
     request: Request,
     user: User,
     content: Annotated[str, Body(embed=True)] = "",
+    theme: Annotated[str, Body(embed=True)] = "",
 ) -> Response:
     """给编辑器实时预览用（JSON 请求体）。"""
-    return _png(
-        render.render_markdown("__preview__", content, _width(), _footer(), scale_factor=_scale())
-    )
+    return _png(_render_preview(content, theme))
 
 
 def _png(data: bytes) -> Response:

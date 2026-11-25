@@ -39,16 +39,58 @@ _lock = threading.RLock()
 
 @dataclass(frozen=True)
 class Theme:
+    """一套卡片样式。
+
+    对应 CSS 能表达的一个子集：颜色、字号、行高、间距、圆角、边框、背景。
+    这里存的是「CSS px」（逻辑尺寸），绘制时再乘高清倍数，
+    所以同一主题在 1x/2x/3x 下版式完全一致，只是像素更密。
+    """
+
+    # 颜色
     fg: str = "#1f2328"
     fg_muted: str = "#59636e"
     link: str = "#0969da"
     border: str = "#d1d9e0"
     border_soft: str = "#e6eaef"
     code_bg: str = "#f6f8fa"
+    code_fg: str = "#1f2328"
     quote_bar: str = "#d1d9e0"
+    quote_fg: str = "#59636e"
+    quote_bg: str = "#f9fafb"
     table_head: str = "#f6f8fa"
+    table_zebra: str = "#fbfcfd"
     card_bg: str = "#ffffff"
     page_bg: str = "#ffffff"
+
+    # 背景（渐变为空则用纯色 page_bg）
+    gradient_from: str = ""
+    gradient_to: str = ""
+    gradient_angle: int = 180  # 180 = 从上到下
+
+    # 排版（CSS px，不含倍数）
+    font_size: float = 16.0
+    line_height: float = 1.65
+    h1_size: float = 30.0
+    h2_size: float = 24.0
+    h3_size: float = 20.0
+    h_scale: float = 1.0  # 一次性缩放所有标题字号
+    letter_spacing: float = 0.0
+    heading_color: str = ""  # 空则用 fg
+
+    # 间距（CSS px）
+    padding: float = 34.0
+    para_gap: float = 14.0
+    block_gap: float = 4.0
+
+    # 外观
+    radius: float = 8.0  # 代码块/表格圆角
+    card_radius: float = 0.0  # 卡片外框圆角，0 = 直角
+    card_border: str = ""  # 空则不描边
+    card_border_width: float = 1.0
+    card_shadow: bool = False
+    mono_family: str = "mono"  # mono / sans
+    title_bar: str = ""  # 顶部色条颜色，空则无
+    title_bar_height: float = 0.0
 
 
 @dataclass
@@ -109,24 +151,43 @@ def flatten(spans: list[mdparse.Span]) -> list[Word]:
 class Layout:
     def __init__(self, width: int, theme: Theme | None = None, scale_factor: int = 1) -> None:
         self.theme = theme or Theme()
-        # width 是「显示宽度」，scale_factor 是高清倍数：
-        # 版式按 width 排（每行字数不变），像素按 width × factor 出
+        # 三个概念分开，别再混在一起：
+        #   width      卡片宽度（CSS px），只决定「一行能放多少字」，不影响字号
+        #   factor     像素密度倍数，字号与间距按它放大（保证高清不糊）
+        #   canvas_w   实际画布像素宽 = width × factor
         self.width = max(MIN_WIDTH, min(MAX_WIDTH, int(width)))
         self.factor = max(MIN_SCALE, min(MAX_SCALE, int(scale_factor)))
         self.canvas_w = min(MAX_CANVAS_WIDTH, self.width * self.factor)
-        # 实际生效倍数（可能被画布上限压回）
+        # 被画布上限压回时的实际倍数
         self.effective_factor = self.canvas_w / self.width
-        # 所有尺寸都乘这个：既包含显示比例，也包含高清倍数
-        self.scale = self.canvas_w / BASE_WIDTH
-        self.pad = 34 * self.scale
+        # 字号只跟倍数有关：加宽卡片不会让字变大，只会让一行放更多字
+        self.scale = self.effective_factor
+        self.pad = self.theme.padding * self.scale
         self.content_w = self.canvas_w - 2 * self.pad
         self.ops: list[Op] = []
-        self.y = float(self.pad)
+        # 顶部色条占位，内容从它下面开始
+        self.top_offset = (
+            self.theme.title_bar_height * self.scale if self.theme.title_bar else 0.0
+        )
+        self.y = float(self.pad + self.top_offset)
         self._fb = book()
 
     # ---------- 尺寸 ----------
     def fs(self, size: float) -> int:
+        """逻辑字号（CSS px）→ 实际像素字号。只乘倍数，不乘宽度。"""
         return max(9, round(size * self.scale))
+
+    def body_fs(self) -> int:
+        return self.fs(self.theme.font_size)
+
+    def heading_fs(self, level: int) -> int:
+        t = self.theme
+        base = {1: t.h1_size, 2: t.h2_size, 3: t.h3_size}.get(
+            level, t.h3_size if level > 3 else t.h1_size
+        )
+        if level >= 4:
+            base = t.font_size + max(0.0, 4.0 - (level - 4))
+        return self.fs(base * t.h_scale)
 
     def px(self, v: float) -> float:
         return v * self.scale
@@ -298,42 +359,43 @@ class Layout:
         first = True
         for b in items:
             if isinstance(b, mdparse.Heading):
-                size = {1: 30, 2: 24, 3: 20, 4: 18, 5: 16, 6: 16}[max(1, min(6, b.level))]
-                fs = self.fs(size)
+                lvl = max(1, min(6, b.level))
+                fs = self.heading_fs(lvl)
+                head_color = t.heading_color or t.fg
                 if self.y > self.pad + 1 or not first:
                     self.space(fs * (0.9 if b.level <= 2 else 0.7))
                 words = [Word(w.text, bold=True, code=w.code, link=w.link) for w in flatten(b.spans)]
                 start_y = self.y
                 if first and marker:
-                    self.text_run(x, start_y, [Word(marker, bold=True)], fs, marker_color or t.fg)
-                self.draw_lines(words, x + (self.px(24) if first and marker else 0), width - (self.px(24) if first and marker else 0), fs, t.fg)
+                    self.text_run(x, start_y, [Word(marker, bold=True)], fs, marker_color or head_color)
+                self.draw_lines(words, x + (self.px(24) if first and marker else 0), width - (self.px(24) if first and marker else 0), fs, head_color)
                 if b.level <= 2:
                     self.space(self.px(6))
                     self.line(x, self.y, width, t.border_soft, max(1.0, self.px(1)))
                     self.space(self.px(10))
-                self.space(self.px(4))
+                self.space(self.px(t.block_gap))
                 first = False
                 continue
 
             if isinstance(b, mdparse.Paragraph):
                 words = flatten(b.spans)
                 if first and marker:
-                    self.text_run(x, self.y, [Word(marker)], self.fs(16), marker_color or t.fg)
+                    self.text_run(x, self.y, [Word(marker)], self.body_fs(), marker_color or t.fg)
                 self.draw_lines(
                     words,
                     x + (self.px(24) if first and marker else 0),
                     width - (self.px(24) if first and marker else 0),
-                    self.fs(16),
+                    self.body_fs(),
                     t.fg,
                 )
-                self.space(self.px(14))
+                self.space(self.px(t.para_gap))
                 first = False
                 continue
 
             if isinstance(b, mdparse.CodeBlock):
                 self.space(self.px(2))
                 self._code_block(b, x, width)
-                self.space(self.px(14))
+                self.space(self.px(t.para_gap))
                 first = False
                 continue
 
@@ -365,12 +427,12 @@ class Layout:
 
             if isinstance(b, mdparse.Table):
                 self._table_block(b, x, width)
-                self.space(self.px(14))
+                self.space(self.px(t.para_gap))
                 first = False
                 continue
 
     def _code_block(self, b: mdparse.CodeBlock, x: float, width: float) -> None:
-        size = self.fs(13.5)
+        size = self.fs(self.theme.font_size * 0.85)
         pad = self.px(12)
         inner_w = width - 2 * pad
         lh = self._fb.line_height(size, False, True) * 1.35
@@ -421,10 +483,10 @@ class Layout:
                 marker_color=marker_color,
             )
             if not item:
-                self.y += self.line_h(self.fs(16))
+                self.y += self.line_h(self.body_fs())
 
     def _table_block(self, b: mdparse.Table, x: float, width: float) -> None:
-        size = self.fs(14.5)
+        size = self.fs(self.theme.font_size * 0.91)
         cell_pad = self.px(9)
         cols = len(b.header)
         if cols == 0:
@@ -495,11 +557,47 @@ class Layout:
         self.y = y
 
     # ---------- 出图 ----------
+    def _background(self, w: int, h: int) -> Image.Image:
+        """背景：有渐变画渐变，否则纯色。"""
+        t = self.theme
+        if t.gradient_from and t.gradient_to:
+            img = _linear_gradient(w, h, t.gradient_from, t.gradient_to, t.gradient_angle)
+        else:
+            img = Image.new("RGB", (w, h), t.page_bg)
+        # 卡片底色（与页面底色不同时铺一层，形成卡片感）
+        if t.card_bg and t.card_bg.lower() != (t.page_bg or "").lower():
+            draw = ImageDraw.Draw(img)
+            r = t.card_radius * self.scale
+            if r > 0:
+                draw.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=t.card_bg)
+            else:
+                draw.rectangle([0, 0, w - 1, h - 1], fill=t.card_bg)
+        return img
+
     def render(self) -> bytes:
+        t = self.theme
         pad_bottom = self.pad
-        total_h = int(round(self.y + pad_bottom))
-        img = Image.new("RGB", (int(self.canvas_w), total_h), self.theme.page_bg)
+        # 顶部色条占用的高度
+        bar_h = t.title_bar_height * self.scale if t.title_bar else 0.0
+        total_h = int(round(self.y + pad_bottom + bar_h))
+        w = int(self.canvas_w)
+        img = self._background(w, total_h)
         draw = ImageDraw.Draw(img)
+
+        # 顶部色条
+        if t.title_bar and bar_h > 0:
+            draw.rectangle([0, 0, w, bar_h], fill=t.title_bar)
+
+        # 卡片描边
+        if t.card_border:
+            bw = max(1, round(t.card_border_width * self.scale))
+            r = t.card_radius * self.scale
+            box = [bw / 2, bw / 2, w - 1 - bw / 2, total_h - 1 - bw / 2]
+            if r > 0:
+                draw.rounded_rectangle(box, radius=r, outline=t.card_border, width=bw)
+            else:
+                draw.rectangle(box, outline=t.card_border, width=bw)
+
         fb = self._fb
         for op in self.ops:
             if op.kind == "rect":
@@ -526,7 +624,65 @@ class Layout:
         return buf.getvalue()
 
 
-def cache_key(action_id: str, content: str, width: int, footer: str, scale_factor: int = 1) -> str:
+def _hex_rgb(color: str) -> tuple[int, int, int]:
+    c = (color or "").strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) != 6:
+        return (255, 255, 255)
+    try:
+        return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+    except ValueError:
+        return (255, 255, 255)
+
+
+def _linear_gradient(
+    w: int, h: int, start: str, end: str, angle: int = 180
+) -> Image.Image:
+    """线性渐变背景。angle: 180 从上到下，0 从左到右。"""
+    a, b = _hex_rgb(start), _hex_rgb(end)
+    # 只做水平/垂直/对角三档，够用且实现简单
+    deg = angle % 360
+    if deg in (0, 180):
+        axis = h
+    elif deg in (90, 270):
+        axis = w
+    else:
+        axis = max(w, h)
+
+    ramp = Image.new("RGB", (1, axis))
+    px = ramp.load()
+    for i in range(axis):
+        t = i / max(1, axis - 1)
+        px[0, i] = (
+            round(a[0] + (b[0] - a[0]) * t),
+            round(a[1] + (b[1] - a[1]) * t),
+            round(a[2] + (b[2] - a[2]) * t),
+        )
+
+    if deg in (0, 180):
+        grad = ramp.resize((w, h), Image.BILINEAR)
+        if deg == 0:  # 从下往上
+            grad = grad.transpose(Image.FLIP_TOP_BOTTOM)
+        return grad
+    if deg in (90, 270):
+        grad = ramp.resize((h, w), Image.BILINEAR).transpose(Image.ROTATE_90)
+        if deg == 270:
+            grad = grad.transpose(Image.FLIP_LEFT_RIGHT)
+        return grad.resize((w, h), Image.BILINEAR)
+    # 对角：先做垂直渐变再旋转贴到画布
+    grad = ramp.resize((w, h), Image.BILINEAR)
+    return grad.rotate(-(deg - 180), resample=Image.BILINEAR, expand=False)
+
+
+def cache_key(
+    action_id: str,
+    content: str,
+    width: int,
+    footer: str,
+    scale_factor: int = 1,
+    theme: str = "",
+) -> str:
     h = hashlib.sha256()
     h.update(action_id.encode("utf-8"))
     h.update(b"\x00")
@@ -538,6 +694,9 @@ def cache_key(action_id: str, content: str, width: int, footer: str, scale_facto
     h.update(b"\x00")
     # 倍数不同输出像素不同，必须进缓存键
     h.update(str(scale_factor).encode())
+    h.update(b"\x00")
+    # 主题不同输出完全不同，也必须进缓存键
+    h.update(theme.encode("utf-8"))
     return h.hexdigest()
 
 
@@ -548,18 +707,19 @@ def render_markdown(
     footer: str = "",
     *,
     scale_factor: int = DEFAULT_SCALE,
+    theme: Theme | None = None,
+    theme_name: str = "",
     use_cache: bool = True,
 ) -> bytes:
     """把文档（正文 + 固定文末）渲染为 PNG 字节。
 
-    width 是「显示宽度」，scale_factor 是高清倍数：倍数只提高像素密度，
-    版式比例（字号/行宽/每行字数）不变，所以放大倍数不会让排版变形，
-    只是让图片在放大展示或高分屏上更清晰。
+    width 决定卡片有多宽（一行放多少字），字号由主题固定，不随宽度变化；
+    文字超出宽度会自动换行。scale_factor 只提高像素密度，版式比例不变。
 
     同步 CPU 密集操作，必须在线程池里调用（路由用同步 def 即可），
     否则会阻塞事件循环，让同一个 worker 上的其它请求排队。
     """
-    key = cache_key(action_id, content, width, footer, scale_factor)
+    key = cache_key(action_id, content, width, footer, scale_factor, theme_name)
     if use_cache:
         with _lock:
             hit = _cache.get(key)
@@ -572,7 +732,7 @@ def render_markdown(
     if tail:
         blocks = blocks + [mdparse.HR()] + mdparse.parse(tail)
 
-    layout = Layout(width, scale_factor=scale_factor)
+    layout = Layout(width, theme=theme, scale_factor=scale_factor)
     layout.blocks(blocks, layout.pad, layout.content_w)
     png = layout.render()
 

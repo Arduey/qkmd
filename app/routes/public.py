@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from sqlalchemy import select
 
-from .. import config, db, render
+from .. import config, db, render, themes
 from ..models import Document
 from ..sitesettings import footer as _footer, scale as _scale, width as _width
 
@@ -21,7 +21,16 @@ PLACEHOLDER = "# 内容暂未创建"
 
 
 def placeholder_image() -> bytes:
-    return render.render_markdown("__missing__", PLACEHOLDER, _width(), _footer(), scale_factor=_scale())
+    name = _default_theme()
+    return render.render_markdown(
+        "__missing__",
+        PLACEHOLDER,
+        _width(),
+        _footer(),
+        scale_factor=_scale(),
+        theme=themes.get(name),
+        theme_name=name,
+    )
 
 
 def _png(data: bytes, etag: str | None = None) -> Response:
@@ -45,23 +54,45 @@ def document_image(request: Request, action_id: str) -> Response:
         return _png(placeholder_image())
 
     content = ""
+    doc_theme = None
     try:
         with db.session() as s:
             doc = s.scalar(select(Document).where(Document.action_id == action_id))
-            if doc is not None and doc.content:
-                content = doc.content
+            if doc is not None:
+                doc_theme = doc.theme
+                if doc.content:
+                    content = doc.content
     except Exception:
         # 数据库暂时不可用时也要能出图，按「内容暂未创建」处理
         content = ""
 
     width, footer, scale = _width(), _footer(), _scale()
-    # 倍数必须进 ETag，否则改倍数后客户端仍拿旧图
-    etag = render.cache_key(action_id, content, width, footer, scale)[:32]
+    # 单篇指定了样式就优先用它，否则跟随后台全局默认
+    theme_name = themes.resolve(doc_theme or _default_theme())
+    theme = themes.get(theme_name)
+
+    # 倍数与主题都必须进 ETag，否则改了设置客户端还拿旧图
+    etag = render.cache_key(action_id, content, width, footer, scale, theme_name)[:32]
 
     inm = request.headers.get("if-none-match")
     if inm and inm.strip('"') == etag:
         return Response(status_code=304, headers={"ETag": f'"{etag}"', "Cache-Control": "public, max-age=60"})
 
     return _png(
-        render.render_markdown(action_id, content, width, footer, scale_factor=scale), etag
+        render.render_markdown(
+            action_id,
+            content,
+            width,
+            footer,
+            scale_factor=scale,
+            theme=theme,
+            theme_name=theme_name,
+        ),
+        etag,
     )
+
+
+def _default_theme() -> str:
+    from ..sitesettings import default_theme
+
+    return default_theme()
