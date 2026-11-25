@@ -29,6 +29,9 @@ class Face:
 
 
 EMOJI_FACE = "emoji"
+# Inter：Linear 等产品的界面字体，只覆盖拉丁字符，中文仍回退到 Noto Sans SC
+INTER_FACE = "inter"
+INTER_BOLD_FACE = "inter-bold"
 
 
 def _candidate_files() -> list[tuple[Path, bool, bool, str]]:
@@ -43,6 +46,12 @@ def _candidate_files() -> list[tuple[Path, bool, bool, str]]:
         (d / "NotoSansSC-Bold.otf", True, False, "sans-bold"),
         (d / "DejaVuSansMono.ttf", False, True, "mono-regular"),
         (d / "DejaVuSansMono-Bold.ttf", True, True, "mono-bold"),
+        # 单色矢量 emoji（Noto Emoji）。CBDT 彩色位图版本 Pillow 加载不了，
+        # 所以用这种 glyf 轮廓版本，任何 FreeType 都能渲染。
+        # Inter 放在中文字体之后：拉丁字符会被优先用于西文观感，
+        # 但它没有中文字形，所以中文自然回退到 Noto Sans SC。
+        (d / "Inter-Regular.ttf", False, False, INTER_FACE),
+        (d / "Inter-SemiBold.ttf", True, False, INTER_BOLD_FACE),
         # 单色矢量 emoji（Noto Emoji）。CBDT 彩色位图版本 Pillow 加载不了，
         # 所以用这种 glyf 轮廓版本，任何 FreeType 都能渲染。
         (d / "NotoEmoji-Regular.ttf", False, False, EMOJI_FACE),
@@ -115,11 +124,26 @@ class FontBook:
     def available(self, key: str) -> bool:
         return self._have.get(key, False)
 
-    def _order(self, bold: bool, mono: bool) -> list[Face]:
-        """回退顺序：目标字体优先，另一个字族兜底。"""
+    def _order(
+        self, bold: bool, mono: bool, family: str = "sans"
+    ) -> list[Face]:
+        """回退顺序：目标字体优先，其余字族兜底。
+
+        family="inter" 时，拉丁字符优先用 Inter（Linear 风格），
+        但它没有中文字形，中文会自然落到 Noto Sans SC。
+        """
         if mono:
             first = ["mono-bold" if bold else "mono-regular", "mono-regular"]
             second = ["sans-bold" if bold else "sans-regular", "sans-regular", "sans-bold"]
+        elif family == "inter":
+            # 西文优先 Inter，中文回退 Noto Sans SC
+            first = [
+                INTER_BOLD_FACE if bold else INTER_FACE,
+                INTER_FACE,
+                "sans-bold" if bold else "sans-regular",
+                "sans-regular",
+            ]
+            second = ["sans-bold", "mono-regular"]
         else:
             first = ["sans-bold" if bold else "sans-regular", "sans-regular", "sans-bold"]
             second = ["mono-regular"]
@@ -130,21 +154,23 @@ class FontBook:
                 out.append(face)
         return out
 
-    def pick(self, ch: str, bold: bool, mono: bool) -> Face:
+    def pick(self, ch: str, bold: bool, mono: bool, family: str = "sans") -> Face:
         cp = ord(ch)
-        order = self._order(bold, mono)
+        order = self._order(bold, mono, family)
         for face in order:
             if cp in self._cov.get(face.key, ()):  # type: ignore[arg-type]
                 return face
         return order[0]
 
-    def segments(self, text: str, bold: bool, mono: bool) -> list[tuple[Face, str]]:
+    def segments(
+        self, text: str, bold: bool, mono: bool, family: str = "sans"
+    ) -> list[tuple[Face, str]]:
         """把文本切成连续同字体的片段。"""
         out: list[tuple[Face, str]] = []
         buf: list[str] = []
         cur: Face | None = None
         for ch in text:
-            face = self.pick(ch, bold, mono)
+            face = self.pick(ch, bold, mono, family)
             if cur is None or face == cur:
                 buf.append(ch)
                 cur = face
@@ -159,9 +185,11 @@ class FontBook:
     def get(self, face: Face, size: int) -> ImageFont.FreeTypeFont:
         return _font(str(face.path), size)
 
-    def measure(self, text: str, size: int, bold: bool, mono: bool) -> float:
+    def measure(
+        self, text: str, size: int, bold: bool, mono: bool, family: str = "sans"
+    ) -> float:
         total = 0.0
-        for face, chunk in self.segments(text, bold, mono):
+        for face, chunk in self.segments(text, bold, mono, family):
             total += self.get(face, size).getlength(chunk)
         return total
 

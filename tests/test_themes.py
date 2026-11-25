@@ -313,3 +313,62 @@ def test_shadow_does_not_break_rendering():
         scale_factor=2, theme=theme, theme_name="s", use_cache=False,
     )
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+# ---------- Linear 风格 ----------
+
+def test_linear_theme_matches_official_palette():
+    """颜色必须取自 linear.app 的官方 CSS 变量，不能凭感觉。"""
+    t = themes.get("linear")
+    # --color-bg-level-1 / level-2
+    assert t.page_bg == "#0f1011"
+    assert t.card_bg == "#141516"
+    # --color-fg-primary
+    assert t.fg == "#f7f8f8"
+    # --color-fg-tertiary
+    assert t.fg_muted == "#8a8f98"
+    # --color-accent / --color-link-primary
+    assert t.link == "#828fff"
+    assert t.bullet_color == "#7170ff"
+    # --color-border-primary
+    assert t.border == "#23252a"
+    # --color-bg-level-3 用于代码块
+    assert t.code_bg == "#191a1b"
+
+
+def test_linear_theme_renders_dark():
+    """Linear 是暗色主题：背景必须很暗、文字必须很亮。"""
+    img = _render("linear").convert("RGB")
+    w, h = img.size
+    bg = img.getpixel((w - 5, h - 5))
+    assert sum(bg) < 90, f"Linear 背景应很暗，实测 {bg}"
+    bright = [c for c in set(img.get_flattened_data()) if sum(c) > 700]
+    assert bright, "应有接近 #f7f8f8 的亮色文字"
+
+
+def test_linear_uses_inter_font():
+    """Linear 用 Inter：西文走 inter，中文仍回退中文字体。"""
+    from app.fonts import book
+
+    fb = book()
+    assert fb.available("inter"), "Inter 字体应已内置"
+    assert fb.pick("A", False, False, "inter").key == "inter"
+    # Inter 没有中文字形，必须回退
+    assert fb.pick("中", False, False, "inter").key != "inter"
+
+
+def test_font_family_changes_metrics():
+    """切换字体族应改变文本度量，证明确实换了字形。"""
+    layout_sans = render.Layout(760, theme=themes.Theme(font_family="sans"), scale_factor=2)
+    layout_inter = render.Layout(760, theme=themes.Theme(font_family="inter"), scale_factor=2)
+    text = "Linear Manage issues"
+    a = layout_sans.measure(text, layout_sans.body_fs())
+    b = layout_inter.measure(text, layout_inter.body_fs())
+    assert a != b, "不同字体族的文本宽度应不同"
+
+
+def test_all_themes_still_render_after_font_family():
+    """加入 font_family 后所有主题仍能正常出图。"""
+    for name in themes.THEMES:
+        img = _render(name)
+        assert img.width > 0 and img.height > 0

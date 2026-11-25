@@ -21,6 +21,7 @@ THEME_META: dict[str, tuple[str, str]] = {
     "mint": ("薄荷", "淡青底 + 绿色强调，清爽"),
     "mono": ("黑白", "纯黑白灰，极简，适合正式说明"),
     "green": ("自然绿", "还原 md2card 自然风：绿标题、虚线卡片、圆形序号"),
+    "linear": ("Linear 暗色", "官方色板：四级深灰分层 + 品牌紫强调 + Inter 紧凑排版"),
 }
 
 THEMES: dict[str, Theme] = {
@@ -179,6 +180,59 @@ THEMES: dict[str, Theme] = {
         list_item_border="#4caf50",
         list_item_border_style="dashed",
         list_item_bg="#ffffff",
+    ),
+
+    # Linear 官方配色（取自 linear.app 的 CSS 变量）
+    #   背景四级分层 --color-bg-level-0..3: #08090a / #0f1011 / #141516 / #191a1b
+    #   前景 --color-fg-primary #f7f8f8 / secondary #d0d6e0 / tertiary #8a8f98 / quaternary #62666d
+    #   品牌紫 --color-accent #7170ff，链接 --color-link-primary #828fff
+    #   边框 --color-border-primary #23252a / secondary #34343a
+    "linear": Theme(
+        # 页面底色用 level-1，卡片用 level-2，形成轻微层次（Linear 的典型做法）
+        page_bg="#0f1011",
+        card_bg="#141516",
+        # 文字层级
+        fg="#f7f8f8",
+        fg_muted="#8a8f98",
+        link="#828fff",
+        heading_color="#f7f8f8",
+        # 边框：Linear 的边框都很克制
+        border="#23252a",
+        border_soft="#1c1c1f",
+        # 代码块用更亮的 level-3
+        code_bg="#191a1b",
+        code_fg="#e2e4e7",
+        # 引用
+        quote_bar="#7170ff",
+        quote_fg="#d0d6e0",
+        quote_bg="#141516",
+        quote_radius=6.0,
+        quote_bar_width=3.0,
+        # 表格：表头 level-3，隔行微弱
+        table_head="#191a1b",
+        table_zebra="#141516",
+        table_border="#23252a",
+        table_border_style="solid",
+        table_align="left",
+        table_radius=8.0,
+        # 排版：Linear 字号紧凑，正文 15px、行高 1.6
+        font_size=15.0,
+        line_height=1.6,
+        h1_size=25.0,
+        h2_size=20.0,
+        h3_size=17.0,
+        # 间距：Linear 更紧凑
+        padding=32.0,
+        para_gap=12.0,
+        block_gap=4.0,
+        # 圆角：Linear 用 8px 系
+        radius=6.0,
+        card_radius=10.0,
+        # 列表：紫色小圆点，干净
+        bullet_char="•",
+        bullet_color="#7170ff",
+        # Linear 用 Inter 字体（西文），中文自动回退 Noto Sans SC
+        font_family="inter",
     ),
 }
 

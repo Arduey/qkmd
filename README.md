@@ -80,6 +80,7 @@ GET https://getquicker.net/open/api/actions/getactioninfo?id=动作id
 | `mint` | 薄荷 | 淡青底 + 绿色强调 |
 | `mono` | 黑白 | 纯黑白灰，正式说明 |
 | `green` | 自然绿 | 还原 md2card 自然风：绿标题、虚线卡片、圆形序号、🍃 符号 |
+| `linear` | Linear 暗色 | 官方色板：四级深灰分层 + 品牌紫强调 + Inter 字体 |
 
 优先级：**单篇指定 > 全局默认 > 内置默认（default）**。
 单篇在编辑页的「卡片样式」里选「跟随默认」即可回到全局。
@@ -121,6 +122,24 @@ CSS 的一个子集映射成参数，定义在 `app/render.py` 的 `Theme` 里�
 
 如果确实需要任意 CSS 生效，唯一办法是引入 playwright + Chromium（约 300MB），
 但服务器内存和部署复杂度会明显上升，已评估后放弃。
+
+### Linear 风格（`linear` 主题）
+
+配色**直接取自 linear.app 的 CSS 变量**，不是凭印象调的：
+
+| 用途 | 变量 | 值 |
+| --- | --- | --- |
+| 页面底 | `--color-bg-level-1` | `#0f1011` |
+| 卡片底 | `--color-bg-level-2` | `#141516` |
+| 代码块 | `--color-bg-level-3` | `#191a1b` |
+| 正文 | `--color-fg-primary` | `#f7f8f8` |
+| 次要文字 | `--color-fg-tertiary` | `#8a8f98` |
+| 链接 | `--color-link-primary` | `#828fff` |
+| 品牌紫 | `--color-accent` | `#7170ff` |
+| 边框 | `--color-border-primary` | `#23252a` |
+
+字体用 **Inter**（Linear 的界面字体）：西文走 Inter，中文自动回退 Noto Sans SC，
+中英混排不会出现字形割裂。正文 15px、行高 1.6，比默认主题更紧凑。
 
 ### emoji 支持
 

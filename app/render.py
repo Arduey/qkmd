@@ -89,6 +89,7 @@ class Theme:
     card_border_width: float = 1.0
     card_shadow: bool = False
     mono_family: str = "mono"  # mono / sans
+    font_family: str = "sans"  # sans / inter（inter 用于 Linear 风格西文）
     title_bar: str = ""  # 顶部色条颜色，空则无
     title_bar_height: float = 0.0
 
@@ -229,11 +230,11 @@ class Layout:
         return self._fb.line_height(size, False, mono) * 1.16
 
     def ascent(self, size: int, mono: bool = False) -> int:
-        face = self._fb.pick("A", False, mono)
+        face = self._fb.pick("A", False, mono, self.theme.font_family)
         return self._fb.get(face, size).getmetrics()[0]
 
     def measure(self, text: str, size: int, mono: bool = False, bold: bool = False) -> float:
-        return self._fb.measure(text, size, bold, mono)
+        return self._fb.measure(text, size, bold, mono, self.theme.font_family)
 
     # ---------- 基础绘制 ----------
     def text_run(
@@ -811,7 +812,9 @@ class Layout:
             elif op.kind == "run":
                 cx = op.x
                 for w in op.words:
-                    chunks = fb.segments(w.text, w.bold, op.mono or w.code)
+                    chunks = fb.segments(
+                        w.text, w.bold, op.mono or w.code, self.theme.font_family
+                    )
                     for face, text in chunks:
                         if not text:
                             continue
