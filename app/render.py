@@ -507,15 +507,33 @@ class Layout:
                 inner_x = x + bar_w + self.px(12)
                 inner_w = width - bar_w - self.px(16)
                 start = self.y
+                # 记住文字的起始位置：底色必须画在文字「下面」，
+                # 否则渲染时底色矩形会盖住已追加的文字（曾经就是这样导致引用块空白）
+                text_from = len(self.ops)
                 self.blocks(b.blocks, inner_x, inner_w)
                 block_h = max(0.0, self.y - start)
-                # 底色（对应 blockquote 的 background-color）
+
+                bg_ops: list[Op] = []
                 if t.quote_bg:
                     if t.quote_shadow:
-                        self.rect_shadow(bar_x, start, width, block_h, t.quote_bg, self.px(t.quote_radius), self.px(6))
+                        before = len(self.ops)
+                        self.rect_shadow(
+                            bar_x, start, width, block_h, t.quote_bg, self.px(t.quote_radius), self.px(6)
+                        )
+                        bg_ops.extend(self.ops[before:])
+                        del self.ops[before:]
+                    before = len(self.ops)
                     self.rect(bar_x, start, width, block_h, t.quote_bg, self.px(t.quote_radius))
+                    bg_ops.extend(self.ops[before:])
+                    del self.ops[before:]
                 # 左侧竖条
+                before = len(self.ops)
                 self.rect(bar_x, start, bar_w, block_h, t.quote_bar, self.px(1.5))
+                bg_ops.extend(self.ops[before:])
+                del self.ops[before:]
+
+                # 插到文字之前
+                self.ops[text_from:text_from] = bg_ops
                 self.space(self.px(6))
                 first = False
                 continue
@@ -605,8 +623,10 @@ class Layout:
                     num_size,
                     t.ordered_bullet_fg,
                 )
+                text_from = len(self.ops)
                 self.blocks(item, x + indent, width - indent)
             else:
+                text_from = len(self.ops)
                 self.blocks(
                     item,
                     x,
@@ -618,12 +638,17 @@ class Layout:
             if not item:
                 self.y += self.line_h(self.body_fs())
 
-            # 画列表项外框（在内容之后画，才能包住）
+            # 列表项底色/边框必须插到文字之前，否则会把文字盖住
             if has_box:
                 h = self.y - box_top + self.px(4)
+                box_ops: list[Op] = []
                 if t.list_item_bg:
+                    before = len(self.ops)
                     self.rect(box_left, box_top - self.px(3), box_w, h, t.list_item_bg, self.px(10))
+                    box_ops.extend(self.ops[before:])
+                    del self.ops[before:]
                 if t.list_item_border:
+                    before = len(self.ops)
                     self.rect_outline(
                         box_left,
                         box_top - self.px(3),
@@ -634,6 +659,9 @@ class Layout:
                         max(1.0, self.px(1)),
                         dashed=(t.list_item_border_style == "dashed"),
                     )
+                    box_ops.extend(self.ops[before:])
+                    del self.ops[before:]
+                self.ops[text_from:text_from] = box_ops
                 self.space(self.px(4))
 
     def _table_block(self, b: mdparse.Table, x: float, width: float) -> None:

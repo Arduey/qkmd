@@ -372,3 +372,75 @@ def test_all_themes_still_render_after_font_family():
     for name in themes.THEMES:
         img = _render(name)
         assert img.width > 0 and img.height > 0
+
+
+# ---------- 绘制顺序：底色不能盖住文字 ----------
+
+def _fg_pixels(im: Image.Image, hexcolor: str, tol: int = 10) -> int:
+    t = tuple(int(hexcolor.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
+    return sum(
+        1
+        for px in im.convert("RGB").get_flattened_data()
+        if all(abs(a - b) <= tol for a, b in zip(px, t))
+    )
+
+
+@pytest.mark.parametrize("theme_name", ["default", "linear", "green"])
+def test_blockquote_text_is_visible(theme_name: str):
+    """引用块文字必须可见。
+
+    曾经的 bug：先 self.blocks() 追加文字指令，再 self.rect() 追加底色，
+    渲染按顺序执行 => 底色盖住文字，引用块一片空白。
+    """
+    t = themes.get(theme_name)
+    png = render.render_markdown(
+        "q", "> 引用里面的文字\n", 560, "", scale_factor=2,
+        theme=t, theme_name=theme_name, use_cache=False,
+    )
+    im = _img(png).convert("RGB")
+    n = max(_fg_pixels(im, c) for c in (t.fg, t.quote_fg) if c)
+    assert n > 50, f"{theme_name} 引用块文字像素过少（{n}），可能被底色盖住"
+
+
+def test_list_item_text_visible_with_background():
+    """列表项有底色时，文字仍要可见（同类绘制顺序 bug）。"""
+    t = themes.Theme(
+        list_item_bg="#ffffff",
+        list_item_border="#4caf50",
+        page_bg="#eeeeee",
+        card_bg="#eeeeee",
+        fg="#333333",
+    )
+    png = render.render_markdown(
+        "l", "- 列表文字一\n- 列表文字二\n", 560, "", scale_factor=2,
+        theme=t, theme_name="l", use_cache=False,
+    )
+    im = _img(png).convert("RGB")
+    assert _fg_pixels(im, "#333333") > 50, "列表项文字被底色盖住了"
+
+
+@pytest.mark.parametrize(
+    "name,md",
+    [
+        ("标题", "# 标题文字\n"),
+        ("段落", "普通段落文字\n"),
+        ("引用", "> 引用文字\n"),
+        ("无序列表", "- 列表文字\n"),
+        ("有序列表", "1. 有序文字\n"),
+        ("代码块", "```\ncode text\n```\n"),
+        ("表格", "| 表头 | b |\n| --- | --- |\n| 单元 | 2 |\n"),
+        ("嵌套列表", "- 外层\n  - 内层文字\n"),
+        ("引用套列表", "> 引用\n>\n> - 项文字\n"),
+    ],
+)
+def test_every_block_type_has_visible_text(name: str, md: str):
+    """全块类型审计：每种块在三个主题下都必须有可见文字。"""
+    for tname in ("default", "linear", "green"):
+        t = themes.get(tname)
+        png = render.render_markdown(
+            "b", md, 560, "", scale_factor=2, theme=t, theme_name=tname, use_cache=False
+        )
+        im = _img(png).convert("RGB")
+        colors = [t.fg, t.code_fg, t.heading_color or t.fg, t.quote_fg]
+        n = max(_fg_pixels(im, c) for c in colors if c)
+        assert n > 50, f"{name} 在 {tname} 主题下文字不可见（{n} 像素）"
