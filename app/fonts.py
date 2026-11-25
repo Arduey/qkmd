@@ -28,14 +28,24 @@ class Face:
         return self._key
 
 
+EMOJI_FACE = "emoji"
+
+
 def _candidate_files() -> list[tuple[Path, bool, bool, str]]:
-    """(路径, 粗体, 等宽, 标识) —— 顺序即回退优先级。"""
+    """(路径, 粗体, 等宽, 标识) —— 顺序即回退优先级。
+
+    emoji 放在最后：只有当目标字体和兜底字体都没有该字形时才会用到它，
+    所以普通中文/英文/符号依然走原来的字体，不会因为装了 emoji 字体而改变观感。
+    """
     d = config.FONT_DIR
     return [
         (d / "NotoSansSC-Regular.otf", False, False, "sans-regular"),
         (d / "NotoSansSC-Bold.otf", True, False, "sans-bold"),
         (d / "DejaVuSansMono.ttf", False, True, "mono-regular"),
         (d / "DejaVuSansMono-Bold.ttf", True, True, "mono-bold"),
+        # 单色矢量 emoji（Noto Emoji）。CBDT 彩色位图版本 Pillow 加载不了，
+        # 所以用这种 glyf 轮廓版本，任何 FreeType 都能渲染。
+        (d / "NotoEmoji-Regular.ttf", False, False, EMOJI_FACE),
     ]
 
 
@@ -114,7 +124,7 @@ class FontBook:
             first = ["sans-bold" if bold else "sans-regular", "sans-regular", "sans-bold"]
             second = ["mono-regular"]
         out: list[Face] = []
-        for key in first + second:
+        for key in first + second + [EMOJI_FACE]:
             face = self._faces.get(key)
             if face and self._have.get(key) and face not in out:
                 out.append(face)

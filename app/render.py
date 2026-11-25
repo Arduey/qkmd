@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from . import mdparse
 from .fonts import book
@@ -92,6 +92,29 @@ class Theme:
     title_bar: str = ""  # 顶部色条颜色，空则无
     title_bar_height: float = 0.0
 
+    # ---- 列表 ----
+    bullet_char: str = "•"  # 无序列表符号，可用 emoji（如 🍃）
+    bullet_color: str = ""  # 空则用 fg
+    ordered_bullet: bool = False  # 有序列表画圆形序号徽章
+    ordered_bullet_bg: str = "#a5d6a7"
+    ordered_bullet_fg: str = "#ffffff"
+    list_item_border: str = ""  # 列表项虚线/实线框（如 #4caf50）
+    list_item_border_style: str = "dashed"  # dashed / solid
+    list_item_bg: str = ""  # 列表项底色，空则透明
+    list_item_align: str = "left"  # 列表项内文字对齐
+
+    # ---- 表格 ----
+    table_border: str = ""  # 空则只用横线
+    table_border_style: str = "solid"  # solid / dashed
+    table_align: str = "left"  # 单元格对齐
+    table_radius: float = 6.0
+    table_shadow: bool = False
+
+    # ---- 引用 ----
+    quote_radius: float = 0.0  # 右侧圆角（CSS 的 0 12px 12px 0）
+    quote_shadow: bool = False
+    quote_bar_width: float = 3.5
+
 
 @dataclass
 class Word:
@@ -116,6 +139,16 @@ class Op:
     size: int = 16
     mono: bool = False
     ascent: int = 0
+    # 描边（虚线/实线）
+    stroke: bool = False
+    width: float = 1.0
+    dashed: bool = False
+    # 阴影：模糊半径与偏移
+    shadow: bool = False
+    shadow_blur: float = 6.0
+    shadow_dy: float = 2.0
+    # 圆形（徽章）
+    ellipse: bool = False
 
 
 _ASCII_TOKEN = re.compile(r"[A-Za-z0-9_@#$%&*+\-/=\\.:;,?!'\"()\[\]{}<>|~^`]+|\s+|.", re.S)
@@ -230,6 +263,66 @@ class Layout:
 
     def rect(self, x: float, y: float, w: float, h: float, color: str, radius: float = 0.0) -> None:
         self.ops.append(Op(kind="rect", x=x, y=y, w=w, h=h, color=color, radius=radius))
+
+    def rect_outline(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        color: str,
+        radius: float = 0.0,
+        width: float = 1.0,
+        dashed: bool = False,
+        shadow: bool = False,
+    ) -> None:
+        """描边框。dashed 用短线段手绘（Pillow 没有虚线描边）。"""
+        self.ops.append(
+            Op(
+                kind="rect",
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+                color=color,
+                radius=radius,
+                stroke=True,
+                width=max(1.0, width),
+                dashed=dashed,
+                shadow=shadow,
+            )
+        )
+
+    def rect_shadow(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        color: str,
+        radius: float = 0.0,
+        blur: float = 6.0,
+    ) -> None:
+        """带柔和阴影的实心矩形（近似 CSS box-shadow）。"""
+        self.ops.append(
+            Op(
+                kind="rect",
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+                color=color,
+                radius=radius,
+                shadow=True,
+                shadow_blur=blur,
+            )
+        )
+
+    def circle(self, cx: float, cy: float, r: float, color: str) -> None:
+        """圆形填充（用于有序列表的序号徽章）。"""
+        self.ops.append(
+            Op(kind="ellipse", x=cx - r, y=cy - r, w=2 * r, h=2 * r, color=color)
+        )
 
     def line(self, x: float, y: float, w: float, color: str | None = None, thickness: float = 1.0) -> None:
         self.ops.append(
@@ -409,12 +502,19 @@ class Layout:
             if isinstance(b, mdparse.Quote):
                 self.space(self.px(2))
                 bar_x = x
-                inner_x = x + self.px(16)
-                inner_w = width - self.px(20)
+                bar_w = max(2.0, self.px(t.quote_bar_width))
+                inner_x = x + bar_w + self.px(12)
+                inner_w = width - bar_w - self.px(16)
                 start = self.y
                 self.blocks(b.blocks, inner_x, inner_w)
-                bar_h = max(0.0, self.y - start - self.px(10))
-                self.rect(bar_x, start, max(2.0, self.px(3.5)), bar_h, t.quote_bar, self.px(2))
+                block_h = max(0.0, self.y - start)
+                # 底色（对应 blockquote 的 background-color）
+                if t.quote_bg:
+                    if t.quote_shadow:
+                        self.rect_shadow(bar_x, start, width, block_h, t.quote_bg, self.px(t.quote_radius), self.px(6))
+                    self.rect(bar_x, start, width, block_h, t.quote_bg, self.px(t.quote_radius))
+                # 左侧竖条
+                self.rect(bar_x, start, bar_w, block_h, t.quote_bar, self.px(1.5))
                 self.space(self.px(6))
                 first = False
                 continue
@@ -471,19 +571,69 @@ class Layout:
         outer_marker: str | None,
         marker_color: str | None,
     ) -> None:
-        indent = self.px(22)
+        t = self.theme
+        bullet_r = self.px(1.5)
+        if t.bullet_char and t.bullet_char != "•":
+            bullet_r = self.px(2.0)  # emoji 符号占位宽一点
+        # 有序列表的圆形徽章直径
+        badge_d = self.px(22)
+        indent = max(badge_d + self.px(12), self.px(22))
+
         for idx, item in enumerate(b.items):
-            marker = f"{b.start + idx}." if b.ordered else "•"
             use_outer = has_marker and idx == 0 and outer_marker
-            self.blocks(
-                item,
-                x,
-                width,
-                marker=outer_marker if use_outer else marker,
-                marker_color=marker_color,
+            marker = outer_marker if use_outer else (
+                str(b.start + idx) if b.ordered else t.bullet_char
             )
+
+            # 列表项外框（虚线/实线）+ 底色
+            has_box = bool(t.list_item_border or t.list_item_bg)
+            box_top = self.y
+            box_left = x - self.px(6)
+            box_w = width + self.px(12)
+
+            if b.ordered and t.ordered_bullet:
+                # 圆形序号徽章
+                cy = self.y + self.line_h(self.body_fs()) / 2 + self.px(2)
+                self.circle(x - self.px(2) + badge_d / 2, cy, badge_d / 2, t.ordered_bullet_bg)
+                num_size = max(9, int(round(badge_d * 0.5)))
+                num_w = self.measure(marker, num_size, False, True)
+                self.text_run(
+                    x - self.px(2) + badge_d / 2 - num_w / 2,
+                    cy - self.line_h(num_size) / 2,
+                    [Word(marker, bold=True)],
+                    num_size,
+                    t.ordered_bullet_fg,
+                )
+                self.blocks(item, x + indent, width - indent)
+            else:
+                self.blocks(
+                    item,
+                    x,
+                    width,
+                    marker=marker,
+                    marker_color=marker_color or (t.bullet_color or None),
+                )
+
             if not item:
                 self.y += self.line_h(self.body_fs())
+
+            # 画列表项外框（在内容之后画，才能包住）
+            if has_box:
+                h = self.y - box_top + self.px(4)
+                if t.list_item_bg:
+                    self.rect(box_left, box_top - self.px(3), box_w, h, t.list_item_bg, self.px(10))
+                if t.list_item_border:
+                    self.rect_outline(
+                        box_left,
+                        box_top - self.px(3),
+                        box_w,
+                        h,
+                        t.list_item_border,
+                        self.px(10),
+                        max(1.0, self.px(1)),
+                        dashed=(t.list_item_border_style == "dashed"),
+                    )
+                self.space(self.px(4))
 
     def _table_block(self, b: mdparse.Table, x: float, width: float) -> None:
         size = self.fs(self.theme.font_size * 0.91)
@@ -531,29 +681,65 @@ class Layout:
         body = [row_height(r) for r in b.rows]
         table_h = head_h + sum(h for h, _ in body)
         top = self.y
-        self.rect(x, top, width, head_h, self.theme.table_head, self.px(6))
+        t = self.theme
+
+        def draw_cell_text(
+            lines: list[list[Word]], cx: float, cy: float, cell_w: float, bold: bool = False
+        ) -> None:
+            """按主题对齐方式画单元格文字。"""
+            align = t.table_align
+            for line in lines:
+                if not line:
+                    continue
+                words = [Word(w.text, bold=bold or w.bold, code=w.code) for w in line]
+                line_w = sum(self.measure(w.text, size, w.code, w.bold) for w in words)
+                if align == "center":
+                    tx = cx + (cell_w - line_w) / 2
+                elif align == "right":
+                    tx = cx + cell_w - cell_pad - line_w
+                else:
+                    tx = cx + cell_pad
+                self.text_run(tx, cy, words, size, t.fg)
+                cy += self._fb.line_height(size) * 1.2
+
+        # 表头底色 + 隔行底色先铺（这样虚线框能盖在上面）
+        shadow_on = t.table_shadow
+        if shadow_on:
+            self.rect_shadow(x, top, width, table_h, t.card_bg or t.page_bg, self.px(t.table_radius), self.px(6))
+        self.rect(x, top, width, head_h, t.table_head, self.px(t.table_radius))
+
         # 表头
         cx = x
         for c in range(cols):
-            ty = top + cell_pad
-            for line in head_rows[c]:
-                if line:
-                    self.text_run(cx + cell_pad, ty, [Word(w.text, bold=True, code=w.code) for w in line], size, self.theme.fg)
-                ty += self._fb.line_height(size) * 1.2
+            draw_cell_text(head_rows[c], cx, top + cell_pad, col_w[c], bold=True)
             cx += col_w[c]
+
         y = top + head_h
-        self.line(x, y, width, self.theme.border, max(1.0, self.px(1)))
-        for h, wrapped in body:
+        self.line(x, y, width, t.border, max(1.0, self.px(1)))
+
+        for i, (h, wrapped) in enumerate(body):
+            # 隔行变色（对应 tr:nth-child(even)）
+            if t.table_zebra and i % 2 == 1:
+                self.rect(x, y, width, h, t.table_zebra)
             cx = x
             for c in range(cols):
-                ty = y + cell_pad
-                for line in wrapped[c]:
-                    if line:
-                        self.text_run(cx + cell_pad, ty, line, size, self.theme.fg)
-                    ty += self._fb.line_height(size) * 1.2
+                draw_cell_text(wrapped[c], cx, y + cell_pad, col_w[c])
                 cx += col_w[c]
             y += h
-            self.line(x, y, width, self.theme.border_soft, max(1.0, self.px(1)))
+            self.line(x, y, width, t.border_soft, max(1.0, self.px(1)))
+
+        # 外框（可虚线，对应 border: 1px dashed）
+        if t.table_border:
+            self.rect_outline(
+                x,
+                top,
+                width,
+                table_h,
+                t.table_border,
+                self.px(t.table_radius),
+                max(1.0, self.px(1)),
+                dashed=(t.table_border_style == "dashed"),
+            )
         self.y = y
 
     # ---------- 出图 ----------
@@ -603,10 +789,23 @@ class Layout:
             if op.kind == "rect":
                 r = op.radius
                 box = [op.x, op.y, op.x + op.w, op.y + op.h]
-                if r > 0:
+                if op.shadow:
+                    _draw_soft_shadow(draw, img, box, r, op.shadow_blur, op.shadow_dy)
+                if op.stroke:
+                    if op.dashed:
+                        _draw_dashed_box(draw, box, r, op.color, op.width)
+                    else:
+                        if r > 0:
+                            draw.rounded_rectangle(box, radius=r, outline=op.color, width=max(1, round(op.width)))
+                        else:
+                            draw.rectangle(box, outline=op.color, width=max(1, round(op.width)))
+                elif r > 0:
                     draw.rounded_rectangle(box, radius=r, fill=op.color)
                 else:
                     draw.rectangle(box, fill=op.color)
+            elif op.kind == "ellipse":
+                box = [op.x, op.y, op.x + op.w, op.y + op.h]
+                draw.ellipse(box, fill=op.color)
             elif op.kind in ("line", "under"):
                 draw.rectangle([op.x, op.y, op.x + op.w, op.y + max(1.0, op.h)], fill=op.color)
             elif op.kind == "run":
@@ -622,6 +821,85 @@ class Layout:
         buf = io.BytesIO()
         img.save(buf, format="PNG", optimize=True, compress_level=6)
         return buf.getvalue()
+
+
+def _draw_soft_shadow(
+    draw: ImageDraw.ImageDraw,
+    img: Image.Image,
+    box: list[float],
+    radius: float,
+    blur: float,
+    dy: float,
+    alpha: int = 26,
+) -> None:
+    """近似 CSS box-shadow：在矩形下方画一层高斯模糊的暗色。
+
+    Pillow 没有真正的阴影，做法是：
+    1. 造一张比目标大一圈的透明图上画一个圆角矩形
+    2. 高斯模糊后按 alpha 叠到原图
+    这能还原出「柔和投影」的观感，成本可控。
+    """
+    x0, y0, x1, y1 = box
+    b = max(1, int(round(blur * 1.6)))
+    sw = max(1, int(round(x1 - x0)) + b * 2)
+    sh = max(1, int(round(y1 - y0)) + b * 2)
+    layer = Image.new("L", (sw, sh), 0)
+    d = ImageDraw.Draw(layer)
+    inner = [b, b, b + max(1, int(round(x1 - x0))) - 1, b + max(1, int(round(y1 - y0))) - 1]
+    if radius > 0:
+        d.rounded_rectangle(inner, radius=radius, fill=alpha)
+    else:
+        d.rectangle(inner, fill=alpha)
+    layer = layer.filter(ImageFilter.GaussianBlur(blur))
+    # 叠到原图上（只压暗，不改变色相）
+    shadow = Image.new("RGB", layer.size, (120, 130, 140))
+    img.paste(
+        Image.composite(shadow, img.crop((
+            int(round(x0 - b)),
+            max(0, int(round(y0 - b + dy))),
+            int(round(x0 - b)) + sw,
+            max(0, int(round(y0 - b + dy))) + sh,
+        )), layer),
+        (int(round(x0 - b)), int(round(y0 - b + dy))),
+        layer,
+    )
+
+
+def _draw_dashed_box(
+    draw: ImageDraw.ImageDraw,
+    box: list[float],
+    radius: float,
+    color: str,
+    width: float,
+    dash: float = 5.0,
+    gap: float = 4.0,
+) -> None:
+    """手绘虚线矩形框（Pillow 不支持虚线描边）。
+
+    圆角矩形用四条直边近似：视觉上足够，实现简单可靠。
+    """
+    x0, y0, x1, y1 = box
+    w = max(1, int(round(width)))
+
+    def seg_h(xa: float, xb: float, y: float) -> None:
+        cur = xa
+        while cur < xb:
+            end = min(cur + dash, xb)
+            draw.rectangle([cur, y, end, y + w - 1], fill=color)
+            cur = end + gap
+
+    def seg_v(ya: float, yb: float, x: float) -> None:
+        cur = ya
+        while cur < yb:
+            end = min(cur + dash, yb)
+            draw.rectangle([x, cur, x + w - 1, end], fill=color)
+            cur = end + gap
+
+    ins = 1 if radius > 0 else 0
+    seg_h(x0 + ins, x1 - ins, y0)
+    seg_h(x0 + ins, x1 - ins, y1 - w)
+    seg_v(y0 + ins, y1 - ins, x0)
+    seg_v(y0 + ins, y1 - ins, x1 - w)
 
 
 def _hex_rgb(color: str) -> tuple[int, int, int]:

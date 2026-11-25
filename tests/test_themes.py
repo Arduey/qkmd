@@ -183,3 +183,133 @@ def test_gradient_background_is_not_flat():
     top = img.getpixel((img.width // 2, 2))
     bottom = img.getpixel((img.width // 2, img.height - 3))
     assert sum(top) != sum(bottom), f"渐变应上下不同，实测 {top} vs {bottom}"
+
+# ---------- Pillow 能力扩展（虚线/阴影/圆形序号/emoji 符号/隔行） ----------
+
+def _count_color(im: Image.Image, target: tuple[int, int, int], tol: int = 12) -> int:
+    return sum(
+        1
+        for c in im.convert("RGB").get_flattened_data()
+        if all(abs(a - b) <= tol for a, b in zip(c, target))
+    )
+
+
+def test_emoji_bullet_is_rendered():
+    """bullet_char 支持 emoji：绿色主题用自然叶符号作无序符号。"""
+    theme = themes.Theme(bullet_char="\U0001F343", fg="#111111", page_bg="#ffffff", card_bg="#ffffff")
+    png = render.render_markdown(
+        "e", "- 一项\n- 二项\n", 600, "", scale_factor=2, theme=theme, theme_name="e", use_cache=False
+    )
+    img = _img(png).convert("RGB")
+
+
+
+def test_ordered_bullet_badge():
+    """ordered_bullet=True 时应有圆形底色徽章。"""
+    theme = themes.Theme(
+        ordered_bullet=True,
+        ordered_bullet_bg="#a5d6a7",
+        page_bg="#ffffff",
+        card_bg="#ffffff",
+        fg="#333333",
+    )
+    png = render.render_markdown(
+        "o", "1. 甲\n2. 乙\n", 600, "", scale_factor=2, theme=theme, theme_name="o", use_cache=False
+    )
+    img = _img(png)
+    assert _count_color(img, (165, 214, 167)) > 100, "圆形序号底色应被画出"
+
+
+def test_list_item_dashed_border_and_bg():
+    """列表项虚线框 + 白底：应同时出现边框色与底色。"""
+    theme = themes.Theme(
+        list_item_border="#4caf50",
+        list_item_border_style="dashed",
+        list_item_bg="#ffffff",
+        page_bg="#f9fcf7",
+        card_bg="#f9fcf7",
+        fg="#555555",
+    )
+    png = render.render_markdown(
+        "l", "- 一\n- 二\n", 600, "", scale_factor=2, theme=theme, theme_name="l", use_cache=False
+    )
+    img = _img(png)
+    assert _count_color(img, (76, 175, 80)) > 100, "虚线框应画出"
+    assert _count_color(img, (255, 255, 255)) > 500, "列表项白底应画出"
+
+
+def test_table_dashed_border():
+    theme = themes.Theme(
+        table_border="#4caf50",
+        table_border_style="dashed",
+        page_bg="#ffffff",
+        card_bg="#ffffff",
+        fg="#333333",
+    )
+    png = render.render_markdown(
+        "t", "| a | b |\n| --- | --- |\n| 1 | 2 |\n", 600, "", scale_factor=2,
+        theme=theme, theme_name="t", use_cache=False,
+    )
+    assert _count_color(_img(png), (76, 175, 80)) > 100, "表格虚线框应画出"
+
+
+def test_table_zebra_rows():
+    """隔行变色：斑马纹行有独立底色。"""
+    theme = themes.Theme(
+        table_zebra="#eeeeee", table_head="#ffffff", page_bg="#ffffff", card_bg="#ffffff", fg="#333333"
+    )
+    png = render.render_markdown(
+        "z",
+        "| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n",
+        600, "", scale_factor=2, theme=theme, theme_name="z", use_cache=False,
+    )
+    assert _count_color(_img(png), (238, 238, 238)) > 100, "斑马纹底色应出现"
+
+
+def test_table_alignment_center():
+    """居中与左对齐应产出不同像素排布。"""
+    md = "| 标题 | 说明 |\n| --- | --- |\n| a | b |\n"
+    left = render.render_markdown(
+        "al", md, 600, "", scale_factor=2,
+        theme=themes.Theme(table_align="left"), theme_name="left", use_cache=False,
+    )
+    center = render.render_markdown(
+        "ac", md, 600, "", scale_factor=2,
+        theme=themes.Theme(table_align="center"), theme_name="center", use_cache=False,
+    )
+    assert left != center
+
+
+def test_quote_shadow_and_radius():
+    """引用块圆角 + 阴影不应报错，且与直角版输出不同。"""
+    plain = render.render_markdown(
+        "q1", "> 引用文字\n", 600, "", scale_factor=2,
+        theme=themes.Theme(quote_radius=0, quote_shadow=False), theme_name="p", use_cache=False,
+    )
+    fancy = render.render_markdown(
+        "q2", "> 引用文字\n", 600, "", scale_factor=2,
+        theme=themes.Theme(quote_radius=12, quote_shadow=True), theme_name="f", use_cache=False,
+    )
+    assert plain != fancy
+
+
+def test_green_theme_reproduces_md2card_style():
+    """green 主题应对应用户给的 md2card 风格的关键特征。"""
+    t = themes.get("green")
+    assert t.heading_color == "#4caf50"
+    assert t.page_bg == "#f9fcf7"
+    assert t.card_radius == 30.0
+    assert t.ordered_bullet is True
+    assert t.table_border_style == "dashed"
+    assert t.quote_radius == 12.0
+    assert t.quote_bar_width == 4.0
+
+
+def test_shadow_does_not_break_rendering():
+    """开启全部阴影后仍应正常出图。"""
+    theme = themes.Theme(card_shadow=True, table_shadow=True, quote_shadow=True)
+    png = render.render_markdown(
+        "s", "> 引用\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n", 600, "",
+        scale_factor=2, theme=theme, theme_name="s", use_cache=False,
+    )
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"

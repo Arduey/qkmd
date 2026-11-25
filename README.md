@@ -79,6 +79,7 @@ GET https://getquicker.net/open/api/actions/getactioninfo?id=动作id
 | `magazine` | 杂志 | 大标题 + 顶部红色色条，冲击力强 |
 | `mint` | 薄荷 | 淡青底 + 绿色强调 |
 | `mono` | 黑白 | 纯黑白灰，正式说明 |
+| `green` | 自然绿 | 还原 md2card 自然风：绿标题、虚线卡片、圆形序号、🍃 符号 |
 
 优先级：**单篇指定 > 全局默认 > 内置默认（default）**。
 单篇在编辑页的「卡片样式」里选「跟随默认」即可回到全局。
@@ -104,11 +105,31 @@ CSS 的一个子集映射成参数，定义在 `app/render.py` 的 `Theme` 里�
 ),
 ```
 
-### 为什么不支持任意 CSS
+### 能做 / 不能做
 
-图片是服务端用 Pillow 画的，没有浏览器内核。要做「任意 CSS 生效」就得
-装 playwright + Chromium（约 300MB），服务器内存和部署复杂度都会明显上升。
-当前方案覆盖了卡片样式最常用的部分，且输出稳定、依赖轻。
+图片是 Pillow 逐笔画的，没有浏览器内核。完整清单见 `app/capabilities.py`。
+
+**能做**：纯色、线性渐变背景、圆角、实线/虚线描边、柔和阴影、顶部色条、
+字号/行高/字间距、标题分级、**emoji 列表符号**、**圆形序号徽章**、
+表格隔行变色与虚线全框、表格对齐、引用块色条/圆角/阴影。
+
+**不能做**：伪元素 `::before`/`::after`、CSS Grid 多列、任意 CSS 选择器、
+`:hover`、媒体查询、复杂多色标渐变。
+
+> 换句话说：**同一份 CSS 复制进来不会自动生效**，要把意图翻译成 Theme 参数。
+> 想加风格就改 `app/themes.py`，不用碰渲染代码。
+
+如果确实需要任意 CSS 生效，唯一办法是引入 playwright + Chromium（约 300MB），
+但服务器内存和部署复杂度会明显上升，已评估后放弃。
+
+### emoji 支持
+
+`assets/fonts/NotoEmoji-Regular.ttf`（877KB，矢量轮廓版）已内置，
+`bullet_char` 可以直接写 🍃🌿✨ 这类 emoji。
+
+注意：不能用 Noto **Color** Emoji（CBDT 彩色位图字体），Pillow/FreeType
+加载会报 `unknown file format`。所以 emoji 是**单色**的，颜色跟
+`bullet_color` / 当前文字色一致。
 
 ## 排版：字号固定，靠换行适配宽度
 
