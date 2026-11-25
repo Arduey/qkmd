@@ -44,9 +44,13 @@ def check_deps() -> list[str]:
     for mod, pip_name in [
         ("fastapi", "fastapi"),
         ("uvicorn", "uvicorn[standard]"),
+        ("starlette", "starlette"),
         ("sqlalchemy", "SQLAlchemy"),
         ("pymysql", "PyMySQL"),
         ("PIL", "Pillow"),
+        # fontTools 是线上真实漏装过的包（渲染模块的字符回退要用），
+        # 缺了会在 import app.render 时直接 ModuleNotFoundError。
+        ("fontTools", "fonttools"),
         ("jinja2", "Jinja2"),
         ("markdown_it", "markdown-it-py"),
         ("httpx", "httpx"),

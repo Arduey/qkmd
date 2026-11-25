@@ -8,7 +8,13 @@ SQLAlchemy>=2.1
 PyMySQL>=1.1
 cryptography>=42
 Pillow>=10.2
+# 读字体 cmap 做字符级回退（fonts.py），缺了会在渲染模块导入时直接报错。
+# 注意 PyPI 包名是小写 fonttools，import 名才是 fontTools。
+fonttools>=4.40
 Jinja2>=3.1
+# starlette 随 fastapi 一起装，这里显式声明是因为代码直接 import 了它
+# （异常类型 HTTPException），不依赖传递依赖的版本变化。
+starlette>=0.37
 python-multipart>=0.0.9
 markdown-it-py>=3.0
 httpx>=0.27

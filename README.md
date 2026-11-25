@@ -230,6 +230,21 @@ pip install -U "SQLAlchemy>=2.1"
 面板里「安装依赖包」没填或没跑成功。填 `requirements.txt` 重装，
 或进虚拟环境执行 `pip install -r requirements.txt`。
 
+易漏的包名与 import 名不一致，报错信息里显示的是 import 名：
+
+| 报错里的名字 | 实际要装 |
+| --- | --- |
+| `fontTools` | `fonttools`（注意全小写） |
+| `PIL` | `Pillow` |
+| `sqlalchemy` | `SQLAlchemy` |
+| `pymysql` | `PyMySQL` |
+| `markdown_it` | `markdown-it-py` |
+| `multipart` | `python-multipart` |
+| `jinja2` | `Jinja2` |
+
+`tests/test_requirements.py` 会自动扫描代码里的 import 与 `requirements.txt` 比对，
+少写任何一个都会让测试失败，所以正常不会漏。
+
 **③ `TypeError: FastAPI.__call__() missing 1 required positional argument: 'send'`**
 
 「通讯协议」选成了 `wsgi`。FastAPI 是 ASGI 应用，必须选 `asgi`。

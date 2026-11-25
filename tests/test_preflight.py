@@ -122,3 +122,31 @@ def test_new_enough_sqlalchemy_no_warning(monkeypatch):
 def test_run_all_returns_list():
     result = preflight.run_all()
     assert isinstance(result, list)
+
+def test_fonttools_missing_is_reported(monkeypatch):
+    """线上真实漏装过 fontTools，缺了必须明确点名，而不是丢 traceback。"""
+    real_import = __import__
+
+    def fake_import(name, *a, **kw):
+        if name == "fontTools":
+            raise ImportError("no module")
+        return real_import(name, *a, **kw)
+
+    monkeypatch.setattr("builtins.__import__", fake_import)
+    with pytest.raises(RuntimeError) as exc:
+        preflight.check_deps()
+    assert "fonttools" in str(exc.value).lower()
+
+
+def test_starlette_missing_is_reported(monkeypatch):
+    real_import = __import__
+
+    def fake_import(name, *a, **kw):
+        if name == "starlette":
+            raise ImportError("no module")
+        return real_import(name, *a, **kw)
+
+    monkeypatch.setattr("builtins.__import__", fake_import)
+    with pytest.raises(RuntimeError) as exc:
+        preflight.check_deps()
+    assert "starlette" in str(exc.value).lower()
