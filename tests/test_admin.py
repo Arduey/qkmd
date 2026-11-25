@@ -66,7 +66,12 @@ def test_save_and_list(client):
     assert page.status_code == 200
     assert UUID in page.text
     assert "名称未获取" in page.text  # title 还没同步
-    assert "已写内容" in page.text
+    # 列表卡片现在只保留：缩略图 + 标题 + 三个等宽按钮
+    assert 'class="title' in page.text
+    assert 'class="acts"' in page.text
+    # 之前会挤行的两行信息已按需求移除
+    assert 'class="aid"' not in page.text
+    assert 'class="inline"' not in page.text
 
 
 def test_list_shows_thumbnail_endpoint(client):
@@ -243,3 +248,57 @@ def test_admin_pages_require_login_after_logout(client):
     r = client.get("/admin", follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/login"
+
+
+def test_list_title_is_single_line_ellipsis(client):
+    """标题必须单行 + 省略号，不能换行撑高卡片。
+
+    这条来自实际反馈：标题换行后看起来像图片里的文字，分不清区域。
+    """
+    _save(client, UUID, "内容")
+    page = client.get("/admin").text
+
+    # 模板结构
+    assert 'class="title ' in page or 'class="title"' in page
+    # CSS 约束（样式表由静态文件提供，这里校验规则存在）
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parent.parent / "app" / "static" / "app.css").read_text(
+        encoding="utf-8"
+    )
+    block = css.split(".doc .title {", 1)[1].split("}", 1)[0]
+    assert "white-space: nowrap" in block, "标题必须禁止换行"
+    assert "text-overflow: ellipsis" in block, "标题超出必须省略号"
+    assert "overflow: hidden" in block
+    # 不能再有 -webkit-line-clamp（那是多行截断）
+    assert "line-clamp" not in block
+
+
+def test_list_buttons_share_equal_width():
+    """三个操作按钮要用同一套 flex 规则等分，不能被 form 打断。"""
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parent.parent / "app" / "static" / "app.css").read_text(
+        encoding="utf-8"
+    )
+    assert ".doc .acts > form > button.btn" in css
+    assert "flex: 1 1 0" in css
+    assert "display:contents" in (
+        Path(__file__).resolve().parent.parent / "app" / "templates" / "admin_list.html"
+    ).read_text(encoding="utf-8")
+
+
+def test_list_meta_is_visually_separated():
+    """信息区要和图片区有明显区分（不同底色 + 上边线）。"""
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parent.parent / "app" / "static" / "app.css").read_text(
+        encoding="utf-8"
+    )
+    thumb = css.split(".doc .thumb {", 1)[1].split("}", 1)[0]
+    meta = css.split(".doc .meta {", 1)[1].split("}", 1)[0]
+    assert "background" in thumb
+    assert "background" in meta
+    assert "border-top" in meta
+    # 两块底色必须不同，否则看不出分界
+    assert "241, 243, 246" in thumb or "#f1f3f6" in thumb

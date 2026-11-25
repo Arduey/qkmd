@@ -23,24 +23,13 @@
       <img loading="lazy" src="/admin/thumb/{{ d.action_id }}?v={{ (d.updated_at or d.created_at or 0)|string|replace(' ','') }}" alt="{{ d.action_id }}">
     </a>
     <div class="meta">
-      <div class="title {% if not d.title %}none{% endif %}" title="{{ d.title or '' }}">
+      <div class="title {% if not d.title %}none{% endif %}" title="{{ d.title or d.action_id }}">
         {{ d.title or '名称未获取' }}
-      </div>
-      <div class="aid">
-        <a href="/{{ d.action_id }}" target="_blank" rel="noopener">{{ base_url }}/{{ d.action_id }}</a>
-      </div>
-      <div class="inline" style="gap:6px;flex-wrap:wrap">
-        <span class="badge {% if d.content %}ok{% else %}warn{% endif %}">
-          {% if d.content %}已写内容{% else %}内容为空{% endif %}
-        </span>
-        <span class="badge" title="名称上次获取时间">
-          {% if d.title_fetched_at %}名称 {{ d.title_fetched_at.strftime('%m-%d %H:%M') }}{% else %}名称未同步{% endif %}
-        </span>
       </div>
       <div class="acts">
         <a class="btn ghost sm" href="/admin/edit/{{ d.action_id }}">编辑</a>
         <button class="btn ghost sm" type="button" data-copy="{{ base_url }}/{{ d.action_id }}">复制链接</button>
-        <form method="post" action="/admin/delete/{{ d.action_id }}" style="margin:0;display:flex"
+        <form method="post" action="/admin/delete/{{ d.action_id }}" style="margin:0;display:contents"
               onsubmit="return confirm('确定删除 {{ d.action_id }}？此操作不可撤销。')">
           <button class="btn ghost sm" type="submit" style="color:var(--danger)">删除</button>
         </form>

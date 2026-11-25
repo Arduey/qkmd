@@ -145,29 +145,45 @@ textarea { resize: vertical; line-height: 1.65; font-family: var(--mono); font-s
 }
 .doc:hover { border-color: #cfd6e0; box-shadow: 0 2px 4px rgba(16,24,40,.06), 0 8px 22px rgba(16,24,40,.07); }
 .doc .thumb {
-  position: relative; background: #fbfcfd; border-bottom: 1px solid var(--line-2);
+  position: relative; background: #f1f3f6; border-bottom: 1px solid var(--line-2);
   height: 340px; overflow: hidden; display: block;
+  /* 图片区做内凹感：浅灰底 + 内阴影，和信息区明确分开 */
+  box-shadow: inset 0 -1px 0 var(--line);
 }
 .doc .thumb img {
   width: 100%; display: block; object-fit: cover; object-position: top center;
   height: 100%;
 }
 .doc .thumb.empty { display: grid; place-items: center; color: var(--ink-3); font-size: 13px; }
-.doc .meta { padding: 11px 13px 13px; display: flex; flex-direction: column; gap: 6px; }
+/* 信息区：和图片区用底色 + 上边线强区分，避免把标题看成图里的文字 */
+.doc .meta {
+  padding: 12px 13px 13px;
+  display: flex; flex-direction: column; gap: 10px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+}
 .doc .title {
-  font-weight: 600; font-size: 14px; line-height: 1.45;
-  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  min-height: 2.9em;
+  font-weight: 600; font-size: 14px; line-height: 1.4;
+  /* 强制单行，超出用省略号，不换行也不撑高 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
 }
 .doc .title.none { color: var(--ink-3); font-weight: 400; font-style: italic; }
-.doc .aid {
-  font-family: var(--mono); font-size: 11.5px; color: var(--ink-3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.doc .acts { display: flex; gap: 7px; margin: 0; }
+/* 三个按钮严格等宽：每个都 flex:1 + min-width:0。
+   form 用 display:contents 不生成盒子，删除按钮直接成为 .acts 的 flex 子项，
+   这样 编辑/复制链接/删除 三者才能真的等分。 */
+.doc .acts > a.btn,
+.doc .acts > button.btn,
+.doc .acts > form > button.btn {
+  flex: 1 1 0; min-width: 0;
 }
-.doc .aid a { color: inherit; }
-.doc .aid a:hover { color: var(--brand); }
-.doc .acts { display: flex; gap: 7px; margin-top: 3px; }
-.doc .acts .btn { flex: 1; }
+.doc .acts .btn {
+  padding: 6px 6px; font-size: 12.5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .badge {
   display: inline-flex; align-items: center; gap: 4px;
   font-size: 11.5px; padding: 2px 7px; border-radius: 20px;
