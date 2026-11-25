@@ -11,7 +11,8 @@
 
 ## 快速开始
 
-需要 **Python 3.10+**（模型里用了 `str | None` 这类联合类型，SQLAlchemy 会在运行期解析它们）。
+需要 **Python 3.10+**，实测到 **3.13**。
+上限不是硬限制，但 Python 越新，越可能撞上某个依赖的旧版本还没适配（见下方「常见的启动失败」）。
 
 ```bash
 pip install -r requirements.txt
@@ -204,3 +205,36 @@ location / {
   （否则会出现「装完了别的 worker 还跳 /install」「改宽度不生效」）。
 - **渲染**：字体对象按线程隔离，结果缓存加锁，同内容同宽度输出稳定。
 - **渲染耗时**：属于 CPU 密集操作，路由用同步 `def` 交给线程池，不阻塞事件循环。
+
+### 常见的启动失败
+
+进程起不来时先看面板日志。启动前会自动做一次环境自检（`app/preflight.py`），
+缺依赖或版本不匹配会直接打印中文提示，不必去猜 traceback。
+
+**① `AssertionError: Class ... SQLCoreOperations ... directly inherits TypingOnly
+but has additional attributes {'__static_attributes__', '__firstlineno__'}`**
+
+这是 **SQLAlchemy 版本太旧 + Python 太新**。Python 3.13 起解释器会给每个类自动注入
+`__static_attributes__`，3.14 起注入 `__firstlineno__`；SQLAlchemy 2.0.x 的 `TypingOnly`
+检查没排除这两个名字，所以 `import sqlalchemy` 当场断言失败。
+
+```bash
+pip install -U "SQLAlchemy>=2.1"
+```
+
+`requirements.txt` 已把下限卡到 `SQLAlchemy>=2.1`。若面板里「安装依赖包」跑过仍有此错，
+多半是装了但没升级（旧版本还在），到项目的虚拟环境里手动执行上面这条命令。
+
+**② `ModuleNotFoundError: No module named 'xxx'`**
+
+面板里「安装依赖包」没填或没跑成功。填 `requirements.txt` 重装，
+或进虚拟环境执行 `pip install -r requirements.txt`。
+
+**③ `TypeError: FastAPI.__call__() missing 1 required positional argument: 'send'`**
+
+「通讯协议」选成了 `wsgi`。FastAPI 是 ASGI 应用，必须选 `asgi`。
+
+**④ 站点 502，日志里 worker 一直重启**
+
+看日志第一段 traceback，通常是上面 ①②③ 之一。也可以先用「命令行启动」把
+`uvicorn app.main:app --host 127.0.0.1 --port 8000` 跑一遍，报错会直接印在终端上。

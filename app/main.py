@@ -1,17 +1,33 @@
 """应用入口：把路由装配起来。"""
 from __future__ import annotations
 
+import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException as NotFound
+# 先做环境自检，再导入会用 sqlalchemy 等第三方库的模块。
+# Python 3.13+ 配旧版 SQLAlchemy 时，import 阶段就会抛 AssertionError，
+# 那样看不到「该升级哪个包」的提示，所以这个导入必须排在最前面。
+from . import preflight
 
-from . import config, db
-from .errors import NeedLogin
-from .routes import admin, install, public
-from .templating import render
+try:
+    _warnings = preflight.run_all()
+except RuntimeError as exc:
+    print(f"\n[启动失败] {exc}\n", file=sys.stderr)
+    raise SystemExit(1) from exc
+
+for _w in _warnings:
+    print(f"[环境提示] {_w}", file=sys.stderr)
+del _warnings
+
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.responses import HTMLResponse, RedirectResponse, Response  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from starlette.exceptions import HTTPException as NotFound  # noqa: E402
+
+from . import config, db  # noqa: E402
+from .errors import NeedLogin  # noqa: E402
+from .routes import admin, install, public  # noqa: E402
+from .templating import render  # noqa: E402
 
 
 @asynccontextmanager
