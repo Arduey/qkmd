@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block wrapclass %}narrow{% endblock %}
+{% block body %}
+<h1 class="page">安装向导</h1>
+<p class="sub">填完这个表单就能用，不需要改文件、不需要跑命令。</p>
+
+<div class="steps">
+  <div class="s {% if step == 1 %}on{% elif step > 1 %}done{% endif %}">
+    <span class="n">1</span><span>数据库</span>
+  </div>
+  <div class="s {% if step == 2 %}on{% endif %}">
+    <span class="n">2</span><span>管理员与出图设置</span>
+  </div>
+  <div class="s"><span class="n">3</span><span>完成</span></div>
+</div>
+
+{% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+
+{% if step == 1 %}
+<form class="card" style="padding:24px" method="post" action="/install" autocomplete="off">
+  <div class="field">
+    <label for="host">MySQL 主机</label>
+    <input id="host" name="host" type="text" value="{{ form.host or '127.0.0.1' }}" required>
+    <div class="hint">和站点在同一台机器上通常是 127.0.0.1。</div>
+  </div>
+  <div class="row">
+    <div class="field">
+      <label for="port">端口</label>
+      <input id="port" name="port" type="number" value="{{ form.port or 3306 }}" min="1" max="65535" required>
+    </div>
+    <div class="field">
+      <label for="name">数据库名</label>
+      <input id="name" name="name" type="text" value="{{ form.name or 'qkmd' }}" required>
+      <div class="hint">不存在会自动创建。</div>
+    </div>
+  </div>
+  <div class="field">
+    <label for="user">MySQL 用户名</label>
+    <input id="user" name="user" type="text" value="{{ form.user or '' }}" required>
+  </div>
+  <div class="field">
+    <label for="password">MySQL 密码</label>
+    <input id="password" name="password" type="password" value="">
+    <div class="hint">留空表示无密码。</div>
+  </div>
+  <button class="btn" type="submit">连接并创建数据表</button>
+</form>
+
+{% elif step == 2 %}
+<form class="card" style="padding:24px" method="post" action="/install/finish" autocomplete="off">
+  <div class="alert ok">数据库已就绪，数据表已建好。</div>
+  <div class="row">
+    <div class="field">
+      <label for="username">管理员账号</label>
+      <input id="username" name="username" type="text" value="{{ form.username or 'admin' }}" required>
+    </div>
+    <div class="field">
+      <label for="user_password">管理员密码</label>
+      <input id="user_password" name="user_password" type="password" required minlength="6">
+      <div class="hint">至少 6 位。站点不开放注册，只此一个账号。</div>
+    </div>
+  </div>
+  <hr class="sep">
+  <div class="field">
+    <label for="image_width">图片宽度（px）</label>
+    <input id="image_width" name="image_width" type="number" value="{{ form.image_width or 900 }}" min="360" max="2400" required>
+    <div class="hint">所有文档渲染出的 PNG 宽度。之后可在「设置」里改。</div>
+  </div>
+  <div class="field">
+    <label for="footer">文末固定内容</label>
+    <textarea id="footer" name="footer" rows="4" placeholder="支持 Markdown，会追加到每篇文档末尾。例如：&#10;---&#10;**购买授权请联系乐昂岚**">{{ form.footer or '' }}</textarea>
+    <div class="hint">留空则不加。之后可在「设置」里改。</div>
+  </div>
+  <div class="field">
+    <label for="brand">站点副标题（可选）</label>
+    <input id="brand" name="brand" type="text" value="{{ form.brand or '' }}" placeholder="如：乐乐授权文档">
+    <div class="hint">只显示在后台顶栏，不影响出图。</div>
+  </div>
+  <button class="btn" type="submit">完成安装并登录</button>
+</form>
+{% endif %}
+
+<p class="sub" style="margin-top:18px">
+  完成后访问 <code>{{ request.base_url }}动作id</code> 即可得到该动作的文档图片。
+</p>
+{% endblock %}

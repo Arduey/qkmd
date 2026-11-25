@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="toolbar">
+  <div class="grow">
+    <h1 class="page">{% if is_new %}新建文档{% else %}编辑文档{% endif %}</h1>
+    <p class="sub" style="margin:0">
+      文档名即 Quicker 动作 id，保存后通过
+      <code id="link-preview">{{ base_url }}/{{ action_id or '动作id' }}</code> 访问图片。
+    </p>
+  </div>
+  <a class="btn ghost" href="/admin">返回列表</a>
+</div>
+
+<form id="doc-form" method="post" action="/admin/save">
+  <div class="card" style="padding:16px;margin-bottom:16px">
+    <div class="row" style="align-items:flex-end">
+      <div class="field" style="margin:0">
+        <label for="action_id">动作 id（文档名）</label>
+        <input id="action_id" name="action_id" type="text" value="{{ action_id }}"
+               {% if not is_new %}readonly{% endif %}
+               placeholder="如 0e21e127-769b-45a1-8237-478fce2fc838"
+               pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required>
+        <div class="hint">
+          {% if is_new %}从 Quicker 动作详情页地址栏取；保存后不可修改。{% else %}动作 id 保存后不可修改。{% endif %}
+        </div>
+      </div>
+      <div class="field" style="margin:0;flex:0 0 auto">
+        <button class="btn ghost" type="button" id="btn-open" {% if not action_id %}disabled{% endif %}>打开图片</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="editor">
+    <div class="pane">
+      <div class="head">
+        <span>Markdown</span>
+        <span class="grow" style="flex:1"></span>
+        <span id="edit-stat" class="muted"></span>
+      </div>
+      <textarea id="content" name="content" spellcheck="false"
+                placeholder="# 动作名称&#10;&#10;在这里写动作介绍，支持 Markdown。">{{ content }}</textarea>
+    </div>
+    <div class="pane">
+      <div class="head">
+        <span>实时预览</span>
+        <span style="flex:1"></span>
+        <span class="muted" id="preview-stat">宽度 {{ width }}px</span>
+      </div>
+      <div class="preview" id="preview">
+        <div class="status">输入内容后自动预览</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sticky-actions">
+    <button class="btn" type="submit" id="btn-save">保存</button>
+    <span class="muted" id="save-state"></span>
+    <span class="grow"></span>
+    {% if doc %}
+      <a class="btn ghost sm" href="/{{ action_id }}" target="_blank" rel="noopener">查看图片</a>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var ta = document.getElementById('content');
+  var preview = document.getElementById('preview');
+  var stat = document.getElementById('preview-stat');
+  var editStat = document.getElementById('edit-stat');
+  var saveState = document.getElementById('save-state');
+  var aid = document.getElementById('action_id');
+  var linkPreview = document.getElementById('link-preview');
+  var openBtn = document.getElementById('btn-open');
+  var timer = null, seq = 0, inflight = false, pending = false;
+
+  function updateCounts() {
+    var text = ta.value;
+    editStat.textContent = text.length + ' 字符 · ' + (text ? text.split('\n').length : 0) + ' 行';
+  }
+
+  function updateLink() {
+    var v = (aid.value || '').trim();
+    linkPreview.textContent = v ? '{{ base_url }}/' + v : '{{ base_url }}/动作id';
+    openBtn.disabled = !v;
+  }
+
+  async function doPreview() {
+    if (inflight) { pending = true; return; }
+    inflight = true;
+    var mySeq = ++seq;
+    try {
+      var resp = await fetch('/admin/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ content: ta.value })
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      var blob = await resp.blob();
+      if (mySeq !== seq) return;              // 有更新的请求，丢弃这次结果
+      var url = URL.createObjectURL(blob);
+      var old = preview.querySelector('img');
+      var img = new Image();
+      img.onload = function () {
+        if (old) URL.revokeObjectURL(old.src);
+        preview.innerHTML = '';
+        preview.appendChild(img);
+        stat.textContent = '宽度 ' + img.naturalWidth + 'px · 高 ' + img.naturalHeight + 'px';
+      };
+      img.src = url;
+    } catch (err) {
+      preview.innerHTML = '<div class="status" style="color:var(--danger)">预览失败：' + err.message + '</div>';
+    } finally {
+      inflight = false;
+      if (pending) { pending = false; doPreview(); }
+    }
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(doPreview, 420);
+  }
+
+  ta.addEventListener('input', function () { updateCounts(); schedule(); });
+  aid.addEventListener('input', updateLink);
+  openBtn.addEventListener('click', function () {
+    var v = (aid.value || '').trim();
+    if (v) window.open('/' + encodeURIComponent(v), '_blank');
+  });
+
+  document.getElementById('doc-form').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var btn = document.getElementById('btn-save');
+    btn.disabled = true;
+    saveState.textContent = '保存中…';
+    try {
+      var resp = await fetch('/admin/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ action_id: aid.value.trim(), content: ta.value })
+      });
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || data.detail || '保存失败');
+      saveState.textContent = '已保存 ' + new Date().toLocaleTimeString();
+      toast('已保存');
+      if ({{ 'true' if is_new else 'false' }}) {
+        setTimeout(function () { location.href = '/admin/edit/' + encodeURIComponent(data.action_id); }, 500);
+      }
+    } catch (err) {
+      saveState.textContent = '';
+      toast(err.message || '保存失败', true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  updateCounts();
+  updateLink();
+  doPreview();
+})();
+</script>
+{% endblock %}

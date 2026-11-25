@@ -1,0 +1,122 @@
+"""全局配置：实例配置落盘在 instance/config.json，由安装向导写入。"""
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+from pathlib import Path
+from typing import Any
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+INSTANCE_DIR = BASE_DIR / "instance"
+CONFIG_PATH = INSTANCE_DIR / "config.json"
+CACHE_DIR = INSTANCE_DIR / "cache"
+FONT_DIR = BASE_DIR / "assets" / "fonts"
+
+_lock = threading.RLock()
+_cache: dict[str, Any] | None = None
+
+DEFAULTS: dict[str, Any] = {
+    "installed": False,
+    "secret_key": "",
+    "db": {
+        "driver": "mysql",
+        "host": "127.0.0.1",
+        "port": 3306,
+        "user": "",
+        "password": "",
+        "name": "qkmd",
+    },
+    "admin": {"username": "", "password_hash": ""},
+    "site": {
+        "image_width": 900,
+        "footer": "",
+        "brand": "",
+    },
+}
+
+
+def _merge(base: dict, patch: dict) -> dict:
+    out = dict(base)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def ensure_dirs() -> None:
+    INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def load() -> dict[str, Any]:
+    global _cache
+    with _lock:
+        if _cache is not None:
+            return _cache
+        data = dict(DEFAULTS)
+        if CONFIG_PATH.exists():
+            try:
+                data = _merge(DEFAULTS, json.loads(CONFIG_PATH.read_text("utf-8")))
+            except Exception:
+                data = dict(DEFAULTS)
+        if not data.get("secret_key"):
+            data["secret_key"] = secrets.token_hex(32)
+        _cache = data
+        return data
+
+
+def save(patch: dict[str, Any]) -> dict[str, Any]:
+    """把 patch 深合并进配置并落盘。"""
+    global _cache
+    with _lock:
+        data = _merge(load(), patch)
+        ensure_dirs()
+        tmp = CONFIG_PATH.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+        tmp.replace(CONFIG_PATH)
+        try:
+            CONFIG_PATH.chmod(0o600)
+        except OSError:
+            pass
+        _cache = data
+        return data
+
+
+def reload() -> dict[str, Any]:
+    global _cache
+    with _lock:
+        _cache = None
+    return load()
+
+
+def is_installed() -> bool:
+    return bool(load().get("installed"))
+
+
+def db_url(driver: str = "mysql+pymysql") -> str:
+    db = load()["db"]
+    from urllib.parse import quote_plus
+
+    # 测试环境用 sqlite（db.driver = "sqlite"），生产默认 MySQL
+    if str(db.get("driver") or "").lower() == "sqlite":
+        path = str(db.get("name") or "qkmd.db")
+        if path == ":memory:":
+            return "sqlite+pysqlite:///:memory:"
+        return f"sqlite+pysqlite:///{path}"
+    return (
+        f"{driver}://{quote_plus(str(db['user']))}:{quote_plus(str(db['password']))}"
+        f"@{db['host']}:{int(db['port'])}/{db['name']}?charset=utf8mb4"
+    )
+
+
+def server_url(driver: str = "mysql+pymysql") -> str:
+    db = load()["db"]
+    from urllib.parse import quote_plus
+
+    return (
+        f"{driver}://{quote_plus(str(db['user']))}:{quote_plus(str(db['password']))}"
+        f"@{db['host']}:{int(db['port'])}/?charset=utf8mb4"
+    )

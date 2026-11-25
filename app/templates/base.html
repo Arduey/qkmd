@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}{% if site.brand %} · {{ site.brand }}{% endif %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b4bd8'/%3E%3Cpath d='M9 23V9h10l4 4v10z' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M13 14h6M13 18h6' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+{% block chrome %}
+{% if installed and user %}
+<header class="topbar">
+  <div class="brand">文档图床<span>{{ site.brand or 'Quicker 动作文档' }}</span></div>
+  <nav>
+    <a href="/admin" class="{% if active == 'docs' %}on{% endif %}">全部文档</a>
+    <a href="/admin/new" class="{% if active == 'new' %}on{% endif %}">新建</a>
+    <a href="/admin/settings" class="{% if active == 'settings' %}on{% endif %}">设置</a>
+  </nav>
+  <div class="spacer"></div>
+  <div class="who">{{ user }}</div>
+  <form method="post" action="/logout" style="margin:0">
+    <button class="btn ghost sm" type="submit">退出</button>
+  </form>
+</header>
+{% endif %}
+{% endblock %}
+
+<main class="wrap {% block wrapclass %}{% endblock %}">
+{% block body %}{% endblock %}
+</main>
+
+<div class="toast" id="toast"></div>
+{% block scripts %}{% endblock %}
+<script>
+  function toast(msg, isErr) {
+    var el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'toast show' + (isErr ? ' err' : '');
+    clearTimeout(el._t);
+    el._t = setTimeout(function () { el.className = 'toast'; }, 2600);
+  }
+</script>
+</body>
+</html>

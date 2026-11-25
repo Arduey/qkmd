@@ -1,0 +1,145 @@
+"""字体管理：中英文与等宽字体的自动回退。
+
+Noto Sans SC 覆盖中文与拉丁字母，DejaVu Sans Mono 覆盖代码里的符号，
+但两者都有缺口，所以按字符查 cmap 选第一个能显示的字体。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import ImageFont
+from fontTools.ttLib import TTFont
+
+from . import config
+
+
+@dataclass(frozen=True)
+class Face:
+    path: Path
+    bold: bool
+    mono: bool
+    _key: str
+
+    @property
+    def key(self) -> str:
+        return self._key
+
+
+def _candidate_files() -> list[tuple[Path, bool, bool, str]]:
+    """(路径, 粗体, 等宽, 标识) —— 顺序即回退优先级。"""
+    d = config.FONT_DIR
+    return [
+        (d / "NotoSansSC-Regular.otf", False, False, "sans-regular"),
+        (d / "NotoSansSC-Bold.otf", True, False, "sans-bold"),
+        (d / "DejaVuSansMono.ttf", False, True, "mono-regular"),
+        (d / "DejaVuSansMono-Bold.ttf", True, True, "mono-bold"),
+    ]
+
+
+@lru_cache(maxsize=1)
+def _coverage() -> dict[str, set[int]]:
+    """每个字体文件支持的码位集合。缺文件时为空集合。"""
+    out: dict[str, set[int]] = {}
+    for path, _bold, _mono, key in _candidate_files():
+        codes: set[int] = set()
+        if path.exists():
+            try:
+                tt = TTFont(str(path), lazy=True, fontNumber=0)
+                for table in tt["cmap"].tables:
+                    codes.update(table.cmap.keys())
+                tt.close()
+            except Exception:
+                codes = set()
+        out[key] = codes
+    return out
+
+
+@lru_cache(maxsize=512)
+def _font(path_str: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path_str, size)
+
+
+class FontBook:
+    """按 (粗体, 等宽) 组合选字体，并处理字符级回退。"""
+
+    def __init__(self) -> None:
+        self._faces = {c[3]: Face(c[0], c[1], c[2], c[3]) for c in _candidate_files()}
+        self._cov = _coverage()
+        self._have = {k: bool(v) for k, v in self._cov.items()}
+        if not any(self._have.values()):
+            raise RuntimeError(
+                "未找到字体文件。请确认 assets/fonts 下的 "
+                "NotoSansSC-Regular.otf / NotoSansSC-Bold.otf / DejaVuSansMono.ttf 存在。"
+            )
+
+    def available(self, key: str) -> bool:
+        return self._have.get(key, False)
+
+    def _order(self, bold: bool, mono: bool) -> list[Face]:
+        """回退顺序：目标字体优先，另一个字族兜底。"""
+        if mono:
+            first = ["mono-bold" if bold else "mono-regular", "mono-regular"]
+            second = ["sans-bold" if bold else "sans-regular", "sans-regular", "sans-bold"]
+        else:
+            first = ["sans-bold" if bold else "sans-regular", "sans-regular", "sans-bold"]
+            second = ["mono-regular"]
+        out: list[Face] = []
+        for key in first + second:
+            face = self._faces.get(key)
+            if face and self._have.get(key) and face not in out:
+                out.append(face)
+        return out
+
+    def pick(self, ch: str, bold: bool, mono: bool) -> Face:
+        cp = ord(ch)
+        order = self._order(bold, mono)
+        for face in order:
+            if cp in self._cov.get(face.key, ()):  # type: ignore[arg-type]
+                return face
+        return order[0]
+
+    def segments(self, text: str, bold: bool, mono: bool) -> list[tuple[Face, str]]:
+        """把文本切成连续同字体的片段。"""
+        out: list[tuple[Face, str]] = []
+        buf: list[str] = []
+        cur: Face | None = None
+        for ch in text:
+            face = self.pick(ch, bold, mono)
+            if cur is None or face == cur:
+                buf.append(ch)
+                cur = face
+            else:
+                out.append((cur, "".join(buf)))
+                buf = [ch]
+                cur = face
+        if buf and cur is not None:
+            out.append((cur, "".join(buf)))
+        return out
+
+    def get(self, face: Face, size: int) -> ImageFont.FreeTypeFont:
+        return _font(str(face.path), size)
+
+    def measure(self, text: str, size: int, bold: bool, mono: bool) -> float:
+        total = 0.0
+        for face, chunk in self.segments(text, bold, mono):
+            total += self.get(face, size).getlength(chunk)
+        return total
+
+    def line_height(self, size: int, bold: bool = False, mono: bool = False) -> int:
+        face = self.pick("A", bold, mono)
+        f = self.get(face, size)
+        ascent, descent = f.getmetrics()
+        return ascent + descent
+
+
+@lru_cache(maxsize=1)
+def book() -> FontBook:
+    return FontBook()
+
+
+def reset() -> None:
+    book.cache_clear()
+    _coverage.cache_clear()
+    _font.cache_clear()

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="toolbar">
+  <div class="grow">
+    <h1 class="page">全部文档</h1>
+    <p class="sub" style="margin:0">共 {{ docs|length }} 篇 · 链接形如 <code>{{ base_url }}/動作id</code></p>
+  </div>
+  <button class="btn ghost" id="btn-sync" type="button" title="无条件刷新所有动作名称">手动更新名称</button>
+  <a class="btn" href="/admin/new">新建文档</a>
+</div>
+
+{% if not docs %}
+<div class="card empty-state">
+  <div class="big">还没有文档</div>
+  <div>点「新建文档」，填入 Quicker 动作 id 和 Markdown 内容即可。</div>
+</div>
+{% else %}
+<div class="docgrid">
+  {% for d in docs %}
+  <article class="doc" data-aid="{{ d.action_id }}">
+    <a class="thumb" href="/{{ d.action_id }}" target="_blank" rel="noopener"
+       title="打开图片链接 /{{ d.action_id }}">
+      <img loading="lazy" src="/admin/thumb/{{ d.action_id }}?v={{ (d.updated_at or d.created_at or 0)|string|replace(' ','') }}" alt="{{ d.action_id }}">
+    </a>
+    <div class="meta">
+      <div class="title {% if not d.title %}none{% endif %}" title="{{ d.title or '' }}">
+        {{ d.title or '名称未获取' }}
+      </div>
+      <div class="aid">
+        <a href="/{{ d.action_id }}" target="_blank" rel="noopener">{{ base_url }}/{{ d.action_id }}</a>
+      </div>
+      <div class="inline" style="gap:6px;flex-wrap:wrap">
+        <span class="badge {% if d.content %}ok{% else %}warn{% endif %}">
+          {% if d.content %}已写内容{% else %}内容为空{% endif %}
+        </span>
+        <span class="badge" title="名称上次获取时间">
+          {% if d.title_fetched_at %}名称 {{ d.title_fetched_at.strftime('%m-%d %H:%M') }}{% else %}名称未同步{% endif %}
+        </span>
+      </div>
+      <div class="acts">
+        <a class="btn ghost sm" href="/admin/edit/{{ d.action_id }}">编辑</a>
+        <button class="btn ghost sm" type="button" data-copy="{{ base_url }}/{{ d.action_id }}">复制链接</button>
+        <form method="post" action="/admin/delete/{{ d.action_id }}" style="margin:0;display:flex"
+              onsubmit="return confirm('确定删除 {{ d.action_id }}？此操作不可撤销。')">
+          <button class="btn ghost sm" type="submit" style="color:var(--danger)">删除</button>
+        </form>
+      </div>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+
+<p class="sub" style="margin-top:22px">
+  动作名称来自 Quicker 开放接口，自动更新间隔 {{ title_ttl }} 分钟；「手动更新名称」不受限制。
+</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-copy]');
+    if (!btn) return;
+    var text = btn.getAttribute('data-copy');
+    navigator.clipboard.writeText(text).then(function () {
+      toast('已复制链接');
+    }).catch(function () {
+      toast('复制失败，请手动选择', true);
+    });
+  });
+
+  var syncBtn = document.getElementById('btn-sync');
+  if (syncBtn) {
+    syncBtn.addEventListener('click', async function () {
+      var label = syncBtn.textContent;
+      syncBtn.disabled = true;
+      syncBtn.textContent = '更新中…';
+      try {
+        var resp = await fetch('/admin/api/sync-titles?force=1', { method: 'POST' });
+        var data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || data.error || '请求失败');
+        var msg = '已更新 ' + data.updated + ' 个名称';
+        if (data.failed && data.failed.length) msg += '，' + data.failed.length + ' 个失败';
+        toast(msg, data.failed && data.failed.length > 0);
+        if (data.updated > 0) setTimeout(function () { location.reload(); }, 900);
+      } catch (err) {
+        toast(err.message || '更新失败', true);
+      } finally {
+        syncBtn.disabled = false;
+        syncBtn.textContent = label;
+      }
+    });
+  }
+})();
+</script>
+{% endblock %}

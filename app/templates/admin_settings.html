@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block wrapclass %}narrow{% endblock %}
+{% block body %}
+<div class="toolbar">
+  <div class="grow">
+    <h1 class="page">设置</h1>
+    <p class="sub" style="margin:0">影响所有文档的渲染结果。</p>
+  </div>
+  <a class="btn ghost" href="/admin">返回列表</a>
+</div>
+
+{% if saved %}<div class="alert ok">已保存。所有图片会在下次访问时按新设置重新渲染。</div>{% endif %}
+{% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+
+<form class="card" style="padding:22px" method="post" action="/admin/settings">
+  <div class="field">
+    <label for="image_width">图片宽度（px）</label>
+    <input id="image_width" name="image_width" type="number" value="{{ width }}" min="360" max="2400" required>
+    <div class="hint">360–2400。所有文档的 PNG 宽度都按此值输出，文字与间距等比缩放。</div>
+  </div>
+  <div class="field">
+    <label for="footer">文末固定内容</label>
+    <textarea id="footer" name="footer" rows="5"
+              placeholder="支持 Markdown，会追加到每篇文档末尾">{{ footer }}</textarea>
+    <div class="hint">留空则不加。内容为空的文档也会带上这段。</div>
+  </div>
+  <div class="field">
+    <label for="brand">站点副标题（可选）</label>
+    <input id="brand" name="brand" type="text" value="{{ brand }}" placeholder="如：乐乐授权文档">
+    <div class="hint">只显示在后台顶栏，不进图片。</div>
+  </div>
+
+  <hr class="sep">
+
+  <div class="field">
+    <label for="new_password">修改管理员密码（可选）</label>
+    <input id="new_password" name="new_password" type="password" autocomplete="new-password" placeholder="留空表示不修改">
+    <div class="hint">至少 6 位。</div>
+  </div>
+
+  <button class="btn" type="submit">保存设置</button>
+</form>
+
+<div class="card" style="padding:22px;margin-top:16px">
+  <div class="field" style="margin-bottom:10px"><label style="margin:0">公开链接</label></div>
+  <dl class="kv">
+    <dt>图片地址</dt><dd><code>{{ base_url }}/动作id</code></dd>
+    <dt>内容为空时</dt><dd>按 <code># 内容暂未创建</code> 渲染，并附文末内容</dd>
+    <dt>名称来源</dt><dd>Quicker 开放接口，30 分钟内最多自动更新一次</dd>
+  </dl>
+</div>
+{% endblock %}

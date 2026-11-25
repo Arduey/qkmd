@@ -1,0 +1,555 @@
+"""Markdown → PNG 渲染。
+
+设计要点：
+* 宽度固定（后台可调），版式以 900px 为基准等比缩放；
+* 两遍走：先布局出绘制指令与总高度，再一次性画到画布上；
+* 字体按字符回退（中文 Noto Sans SC / 代码 DejaVu Sans Mono）。
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+from PIL import Image, ImageDraw
+
+from . import mdparse
+from .fonts import book
+
+BASE_WIDTH = 900
+MIN_WIDTH = 360
+MAX_WIDTH = 2400
+
+_cache: dict[str, bytes] = {}
+_CACHE_MAX = 96
+
+
+@dataclass(frozen=True)
+class Theme:
+    fg: str = "#1f2328"
+    fg_muted: str = "#59636e"
+    link: str = "#0969da"
+    border: str = "#d1d9e0"
+    border_soft: str = "#e6eaef"
+    code_bg: str = "#f6f8fa"
+    quote_bar: str = "#d1d9e0"
+    table_head: str = "#f6f8fa"
+    card_bg: str = "#ffffff"
+    page_bg: str = "#ffffff"
+
+
+@dataclass
+class Word:
+    text: str
+    bold: bool = False
+    italic: bool = False
+    code: bool = False
+    strike: bool = False
+    link: bool = False
+
+
+@dataclass
+class Op:
+    kind: str
+    x: float
+    y: float
+    w: float = 0.0
+    h: float = 0.0
+    color: str = "#000000"
+    radius: float = 0.0
+    words: list[Word] = field(default_factory=list)
+    size: int = 16
+    mono: bool = False
+    ascent: int = 0
+
+
+_ASCII_TOKEN = re.compile(r"[A-Za-z0-9_@#$%&*+\-/=\\.:;,?!'\"()\[\]{}<>|~^`]+|\s+|.", re.S)
+
+
+def split_words(text: str) -> list[str]:
+    out: list[str] = []
+    for m in _ASCII_TOKEN.finditer(text):
+        out.append(m.group(0))
+    return out
+
+
+def flatten(spans: list[mdparse.Span]) -> list[Word]:
+    words: list[Word] = []
+    for span in spans:
+        if span.text == "\n":
+            words.append(Word(text="\n", bold=span.bold))
+            continue
+        for tok in split_words(span.text):
+            words.append(
+                Word(
+                    text=tok,
+                    bold=span.bold,
+                    italic=span.italic,
+                    code=span.code,
+                    strike=span.strike,
+                    link=span.link,
+                )
+            )
+    return words
+
+
+class Layout:
+    def __init__(self, width: int, theme: Theme | None = None) -> None:
+        self.theme = theme or Theme()
+        self.width = max(MIN_WIDTH, min(MAX_WIDTH, int(width)))
+        self.scale = self.width / BASE_WIDTH
+        self.pad = round(34 * self.scale)
+        self.content_w = self.width - 2 * self.pad
+        self.ops: list[Op] = []
+        self.y = float(self.pad)
+        self._fb = book()
+
+    # ---------- 尺寸 ----------
+    def fs(self, size: float) -> int:
+        return max(9, round(size * self.scale))
+
+    def px(self, v: float) -> float:
+        return v * self.scale
+
+    def line_h(self, size: int, mono: bool = False) -> float:
+        return self._fb.line_height(size, False, mono) * 1.16
+
+    def ascent(self, size: int, mono: bool = False) -> int:
+        face = self._fb.pick("A", False, mono)
+        return self._fb.get(face, size).getmetrics()[0]
+
+    def measure(self, text: str, size: int, mono: bool = False, bold: bool = False) -> float:
+        return self._fb.measure(text, size, bold, mono)
+
+    # ---------- 基础绘制 ----------
+    def text_run(
+        self,
+        x: float,
+        top: float,
+        words: list[Word],
+        size: int,
+        color: str,
+        mono: bool = False,
+    ) -> None:
+        if not words:
+            return
+        asc = self.ascent(size, mono)
+        self.ops.append(
+            Op(
+                kind="run",
+                x=x,
+                y=top + asc,
+                words=words,
+                size=size,
+                color=color,
+                mono=mono,
+                ascent=asc,
+            )
+        )
+
+    def rect(self, x: float, y: float, w: float, h: float, color: str, radius: float = 0.0) -> None:
+        self.ops.append(Op(kind="rect", x=x, y=y, w=w, h=h, color=color, radius=radius))
+
+    def line(self, x: float, y: float, w: float, color: str | None = None, thickness: float = 1.0) -> None:
+        self.ops.append(
+            Op(kind="line", x=x, y=y, w=w, h=thickness, color=color or self.theme.border)
+        )
+
+    def space(self, h: float) -> None:
+        self.y += h
+
+    # ---------- 换行 ----------
+    def wrap(
+        self,
+        words: list[Word],
+        max_w: float,
+        size: int,
+        mono: bool = False,
+    ) -> list[list[Word]]:
+        lines: list[list[Word]] = []
+        cur: list[Word] = []
+        cur_w = 0.0
+        for w in words:
+            if w.text == "\n":
+                lines.append(cur)
+                cur, cur_w = [], 0.0
+                continue
+            ww = self.measure(w.text, size, mono or w.code, w.bold)
+            if not cur and w.text.isspace():
+                continue  # 行首空白丢掉
+            if cur_w + ww <= max_w or not cur:
+                if ww > max_w and not cur:
+                    # 超长不可断词：按字符硬切
+                    buf = ""
+                    bw = 0.0
+                    for ch in w.text:
+                        cw = self.measure(ch, size, mono or w.code, w.bold)
+                        if bw + cw > max_w and buf:
+                            lines.append([Word(buf, w.bold, w.italic, w.code, w.strike, w.link)])
+                            buf, bw = ch, cw
+                        else:
+                            buf += ch
+                            bw += cw
+                    if buf:
+                        cur = [Word(buf, w.bold, w.italic, w.code, w.strike, w.link)]
+                        cur_w = bw
+                    continue
+                cur.append(w)
+                cur_w += ww
+            else:
+                lines.append(cur)
+                cur = [] if w.text.isspace() else [w]
+                cur_w = 0.0 if w.text.isspace() else ww
+        if cur:
+            lines.append(cur)
+        return lines or [[]]
+
+    def draw_lines(
+        self,
+        words: list[Word],
+        x: float,
+        max_w: float,
+        size: int,
+        color: str,
+        mono: bool = False,
+        line_gap: float = 1.16,
+    ) -> float:
+        lines = self.wrap(words, max_w, size, mono)
+        asc = self.ascent(size, mono)
+        lh = self._fb.line_height(size, False, mono) * line_gap
+        for line in lines:
+            top = self.y
+            if any(w.code for w in line):
+                # 行内代码底色
+                cx = x
+                for w in line:
+                    ww = self.measure(w.text, size, mono or w.code, w.bold)
+                    if w.code:
+                        self.rect(
+                            cx - self.px(1),
+                            top + self.px(1),
+                            ww + self.px(2),
+                            lh - self.px(2),
+                            self.theme.code_bg,
+                            self.px(4),
+                        )
+                    cx += ww
+            self.text_run(x, top, line, size, color, mono)
+            # 链接下划线 / 删除线
+            cx = x
+            for w in line:
+                ww = self.measure(w.text, size, mono or w.code, w.bold)
+                if w.link and not w.code:
+                    self.ops.append(
+                        Op(
+                            kind="under",
+                            x=cx,
+                            y=top + asc + self.px(2),
+                            w=ww,
+                            h=max(1.0, self.px(1)),
+                            color=self.theme.link,
+                        )
+                    )
+                if w.strike:
+                    self.ops.append(
+                        Op(
+                            kind="under",
+                            x=cx,
+                            y=top + asc - self.px(size * 0.32),
+                            w=ww,
+                            h=max(1.0, self.px(1)),
+                            color=color,
+                        )
+                    )
+                cx += ww
+            self.y += lh
+        return self.y
+
+    # ---------- 块渲染 ----------
+    def blocks(
+        self,
+        items: list[mdparse.Block],
+        x: float,
+        width: float,
+        marker: str | None = None,
+        marker_color: str | None = None,
+    ) -> None:
+        t = self.theme
+        first = True
+        for b in items:
+            if isinstance(b, mdparse.Heading):
+                size = {1: 30, 2: 24, 3: 20, 4: 18, 5: 16, 6: 16}[max(1, min(6, b.level))]
+                fs = self.fs(size)
+                if self.y > self.pad + 1 or not first:
+                    self.space(fs * (0.9 if b.level <= 2 else 0.7))
+                words = [Word(w.text, bold=True, code=w.code, link=w.link) for w in flatten(b.spans)]
+                start_y = self.y
+                if first and marker:
+                    self.text_run(x, start_y, [Word(marker, bold=True)], fs, marker_color or t.fg)
+                self.draw_lines(words, x + (self.px(24) if first and marker else 0), width - (self.px(24) if first and marker else 0), fs, t.fg)
+                if b.level <= 2:
+                    self.space(self.px(6))
+                    self.line(x, self.y, width, t.border_soft, max(1.0, self.px(1)))
+                    self.space(self.px(10))
+                self.space(self.px(4))
+                first = False
+                continue
+
+            if isinstance(b, mdparse.Paragraph):
+                words = flatten(b.spans)
+                if first and marker:
+                    self.text_run(x, self.y, [Word(marker)], self.fs(16), marker_color or t.fg)
+                self.draw_lines(
+                    words,
+                    x + (self.px(24) if first and marker else 0),
+                    width - (self.px(24) if first and marker else 0),
+                    self.fs(16),
+                    t.fg,
+                )
+                self.space(self.px(14))
+                first = False
+                continue
+
+            if isinstance(b, mdparse.CodeBlock):
+                self.space(self.px(2))
+                self._code_block(b, x, width)
+                self.space(self.px(14))
+                first = False
+                continue
+
+            if isinstance(b, mdparse.HR):
+                self.space(self.px(10))
+                self.line(x, self.y, width, t.border, max(1.0, self.px(1)))
+                self.space(self.px(16))
+                first = False
+                continue
+
+            if isinstance(b, mdparse.Quote):
+                self.space(self.px(2))
+                bar_x = x
+                inner_x = x + self.px(16)
+                inner_w = width - self.px(20)
+                start = self.y
+                self.blocks(b.blocks, inner_x, inner_w)
+                bar_h = max(0.0, self.y - start - self.px(10))
+                self.rect(bar_x, start, max(2.0, self.px(3.5)), bar_h, t.quote_bar, self.px(2))
+                self.space(self.px(6))
+                first = False
+                continue
+
+            if isinstance(b, mdparse.ListBlock):
+                self._list_block(b, x, width, first and marker is not None, marker, marker_color)
+                self.space(self.px(6))
+                first = False
+                continue
+
+            if isinstance(b, mdparse.Table):
+                self._table_block(b, x, width)
+                self.space(self.px(14))
+                first = False
+                continue
+
+    def _code_block(self, b: mdparse.CodeBlock, x: float, width: float) -> None:
+        size = self.fs(13.5)
+        pad = self.px(12)
+        inner_w = width - 2 * pad
+        lh = self._fb.line_height(size, False, True) * 1.35
+        rows: list[str] = []
+        for raw in b.text.split("\n"):
+            if not raw:
+                rows.append("")
+                continue
+            cur = ""
+            cur_w = 0.0
+            for ch in raw:
+                cw = self.measure(ch, size, True)
+                if cur_w + cw > inner_w and cur:
+                    rows.append(cur)
+                    cur, cur_w = ch, cw
+                else:
+                    cur += ch
+                    cur_w += cw
+            rows.append(cur)
+        rows = rows or [""]
+        box_h = len(rows) * lh + 2 * pad
+        self.rect(x, self.y, width, box_h, self.theme.code_bg, self.px(8))
+        ty = self.y + pad
+        for row in rows:
+            if row:
+                self.text_run(x + pad, ty, [Word(row, code=True)], size, self.theme.fg, True)
+            ty += lh
+        self.y += box_h
+
+    def _list_block(
+        self,
+        b: mdparse.ListBlock,
+        x: float,
+        width: float,
+        has_marker: bool,
+        outer_marker: str | None,
+        marker_color: str | None,
+    ) -> None:
+        indent = self.px(22)
+        for idx, item in enumerate(b.items):
+            marker = f"{b.start + idx}." if b.ordered else "•"
+            use_outer = has_marker and idx == 0 and outer_marker
+            self.blocks(
+                item,
+                x,
+                width,
+                marker=outer_marker if use_outer else marker,
+                marker_color=marker_color,
+            )
+            if not item:
+                self.y += self.line_h(self.fs(16))
+
+    def _table_block(self, b: mdparse.Table, x: float, width: float) -> None:
+        size = self.fs(14.5)
+        cell_pad = self.px(9)
+        cols = len(b.header)
+        if cols == 0:
+            return
+        self.space(self.px(2))
+        # 先按内容估算列宽
+        natural: list[float] = []
+        for c in range(cols):
+            wmax = 0.0
+            cells = [b.header[c]] + [r[c] for r in b.rows if c < len(r)]
+            for cell in cells:
+                words = flatten(cell)
+                one = "".join(w.text for w in words)
+                wmax = max(wmax, self.measure(one, size, False, True))
+            natural.append(wmax + 2 * cell_pad)
+        total = sum(natural)
+        if total <= width:
+            extra = (width - total) / cols
+            col_w = [n + extra for n in natural]
+        else:
+            min_w = self.px(70)
+            flex = [max(min_w, n) for n in natural]
+            s = sum(flex)
+            col_w = [max(min_w, w * width / s) for w in flex]
+            scale = width / sum(col_w)
+            col_w = [w * scale for w in col_w]
+
+        # 逐行测量高度
+        def row_height(cells: list[list[mdparse.Span]]) -> tuple[int, list[list[list[Word]]]]:
+            wrapped: list[list[list[Word]]] = []
+            max_lines = 1
+            for c in range(cols):
+                spans = cells[c] if c < len(cells) else []
+                words = flatten(spans)
+                lines = self.wrap(words, col_w[c] - 2 * cell_pad, size)
+                wrapped.append(lines)
+                max_lines = max(max_lines, len(lines))
+            lh = self._fb.line_height(size, False, False) * 1.2
+            return round(max_lines * lh + 2 * cell_pad), wrapped
+
+        head_h, head_rows = row_height(b.header)
+        body = [row_height(r) for r in b.rows]
+        table_h = head_h + sum(h for h, _ in body)
+        top = self.y
+        self.rect(x, top, width, head_h, self.theme.table_head, self.px(6))
+        # 表头
+        cx = x
+        for c in range(cols):
+            ty = top + cell_pad
+            for line in head_rows[c]:
+                if line:
+                    self.text_run(cx + cell_pad, ty, [Word(w.text, bold=True, code=w.code) for w in line], size, self.theme.fg)
+                ty += self._fb.line_height(size) * 1.2
+            cx += col_w[c]
+        y = top + head_h
+        self.line(x, y, width, self.theme.border, max(1.0, self.px(1)))
+        for h, wrapped in body:
+            cx = x
+            for c in range(cols):
+                ty = y + cell_pad
+                for line in wrapped[c]:
+                    if line:
+                        self.text_run(cx + cell_pad, ty, line, size, self.theme.fg)
+                    ty += self._fb.line_height(size) * 1.2
+                cx += col_w[c]
+            y += h
+            self.line(x, y, width, self.theme.border_soft, max(1.0, self.px(1)))
+        self.y = y
+
+    # ---------- 出图 ----------
+    def render(self) -> bytes:
+        pad_bottom = self.pad
+        total_h = int(round(self.y + pad_bottom))
+        img = Image.new("RGB", (self.width, total_h), self.theme.page_bg)
+        draw = ImageDraw.Draw(img)
+        fb = self._fb
+        for op in self.ops:
+            if op.kind == "rect":
+                r = op.radius
+                box = [op.x, op.y, op.x + op.w, op.y + op.h]
+                if r > 0:
+                    draw.rounded_rectangle(box, radius=r, fill=op.color)
+                else:
+                    draw.rectangle(box, fill=op.color)
+            elif op.kind in ("line", "under"):
+                draw.rectangle([op.x, op.y, op.x + op.w, op.y + max(1.0, op.h)], fill=op.color)
+            elif op.kind == "run":
+                cx = op.x
+                for w in op.words:
+                    chunks = fb.segments(w.text, w.bold, op.mono or w.code)
+                    for face, text in chunks:
+                        if not text:
+                            continue
+                        f = fb.get(face, op.size)
+                        draw.text((cx, op.y), text, font=f, fill=op.color, anchor="ls")
+                        cx += f.getlength(text)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True, compress_level=6)
+        return buf.getvalue()
+
+
+def cache_key(action_id: str, content: str, width: int, footer: str) -> str:
+    h = hashlib.sha256()
+    h.update(action_id.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(content.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(str(width).encode())
+    h.update(b"\x00")
+    h.update(footer.encode("utf-8"))
+    return h.hexdigest()
+
+
+def render_markdown(
+    action_id: str,
+    content: str,
+    width: int,
+    footer: str = "",
+    *,
+    use_cache: bool = True,
+) -> bytes:
+    """把文档（正文 + 固定文末）渲染为 PNG 字节。"""
+    key = cache_key(action_id, content, width, footer)
+    if use_cache and key in _cache:
+        return _cache[key]
+
+    body = (content or "").strip() or "# 内容暂未创建"
+    blocks = mdparse.parse(body)
+    tail = (footer or "").strip()
+    if tail:
+        blocks = blocks + [mdparse.HR()] + mdparse.parse(tail)
+
+    layout = Layout(width)
+    layout.blocks(blocks, layout.pad, layout.content_w)
+    png = layout.render()
+
+    if use_cache:
+        if len(_cache) >= _CACHE_MAX:
+            _cache.pop(next(iter(_cache)))
+        _cache[key] = png
+    return png
+
+
+@lru_cache(maxsize=2)
+def _noop(_: int) -> int:
+    return 0

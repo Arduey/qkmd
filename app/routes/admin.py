@@ -1,0 +1,325 @@
+"""后台：登录、文档列表/编辑/删除、设置、动作名称同步。"""
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime, timedelta
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, Form, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import config, db, qkapi, render, security
+from ..errors import NeedLogin
+from ..models import AdminUser, Document
+from ..templating import current_user, render as render_tpl
+
+router = APIRouter()
+
+ACTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+# ---------- 依赖 ----------
+def require_user(request: Request) -> str:
+    user = current_user(request)
+    if not user:
+        raise NeedLogin()
+    return user
+
+
+def get_db() -> Session:
+    with db.session() as s:
+        yield s
+
+
+DB = Annotated[Session, Depends(get_db)]
+User = Annotated[str, Depends(require_user)]
+
+
+def _site() -> dict:
+    return config.load().get("site", {})
+
+
+def _width() -> int:
+    try:
+        return max(360, min(2400, int(_site().get("image_width") or 900)))
+    except (TypeError, ValueError):
+        return 900
+
+
+def _footer() -> str:
+    return str(_site().get("footer") or "")
+
+
+# ---------- 登录 / 退出 ----------
+@router.get("/login", include_in_schema=False)
+async def login_page(request: Request) -> Response:
+    if not config.is_installed():
+        return RedirectResponse("/install", status_code=302)
+    if current_user(request):
+        return RedirectResponse("/admin", status_code=302)
+    return render_tpl("login.html", request=request, title="登录", error=None, username="")
+
+
+@router.post("/login", include_in_schema=False)
+async def login_submit(request: Request, db_s: DB, username: str = Form(...), password: str = Form(...)) -> Response:
+    if not config.is_installed():
+        return RedirectResponse("/install", status_code=302)
+    row = db_s.scalar(select(AdminUser).limit(1))
+    if not row or not security.safe_equal(row.username, username.strip()) or not security.verify_password(password, row.password_hash):
+        return render_tpl(
+            "login.html", request=request, title="登录", error="账号或密码不正确。", username=username, status_code=400
+        )
+    resp = RedirectResponse("/admin", status_code=302)
+    resp.set_cookie(
+        security.COOKIE_NAME,
+        security.make_session(row.username),
+        max_age=security.SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return resp
+
+
+@router.post("/logout", include_in_schema=False)
+async def logout() -> Response:
+    resp = RedirectResponse("/login", status_code=302)
+    resp.delete_cookie(security.COOKIE_NAME, path="/")
+    return resp
+
+
+# ---------- 列表 ----------
+@router.get("/admin", include_in_schema=False)
+async def admin_index(request: Request, db_s: DB, user: User) -> Response:
+    docs = db_s.scalars(select(Document).order_by(Document.updated_at.desc(), Document.action_id)).all()
+    base = str(request.base_url).rstrip("/")
+    return render_tpl(
+        "admin_list.html",
+        request=request,
+        title="全部文档",
+        active="docs",
+        docs=docs,
+        base_url=base,
+        width=_width(),
+        title_ttl=qkapi.TITLE_TTL_SECONDS // 60,
+    )
+
+
+@router.get("/admin/new", include_in_schema=False)
+async def admin_new(request: Request, user: User) -> Response:
+    return render_tpl(
+        "admin_edit.html",
+        request=request,
+        title="新建文档",
+        active="new",
+        doc=None,
+        action_id="",
+        content="",
+        width=_width(),
+        footer=_footer(),
+        is_new=True,
+        base_url=str(request.base_url).rstrip("/"),
+    )
+
+
+@router.get("/admin/edit/{action_id}", include_in_schema=False)
+async def admin_edit(request: Request, db_s: DB, user: User, action_id: str) -> Response:
+    doc = db_s.get(Document, action_id)
+    return render_tpl(
+        "admin_edit.html",
+        request=request,
+        title=f"编辑 · {action_id}",
+        active="docs",
+        doc=doc,
+        action_id=action_id,
+        content=doc.content if doc else "",
+        width=_width(),
+        footer=_footer(),
+        is_new=doc is None,
+        base_url=str(request.base_url).rstrip("/"),
+    )
+
+
+# ---------- 保存 / 删除 ----------
+@router.post("/admin/save")
+async def admin_save(
+    request: Request,
+    db_s: DB,
+    user: User,
+    action_id: str = Form(""),
+    content: str = Form(""),
+) -> Response:
+    aid = action_id.strip()
+    if not ACTION_ID_RE.match(aid):
+        return JSONResponse({"ok": False, "error": "动作 id 只能包含字母、数字、点、下划线和连字符，且不能以符号开头。"}, status_code=400)
+
+    doc = db_s.get(Document, aid)
+    if doc is None:
+        doc = Document(action_id=aid, content=content, title=None)
+        db_s.add(doc)
+    else:
+        doc.content = content
+    doc.updated_at = datetime.now()
+    db_s.flush()
+    return JSONResponse({"ok": True, "action_id": aid, "created": doc.created_at is not None})
+
+
+@router.post("/admin/delete/{action_id}")
+async def admin_delete(request: Request, db_s: DB, user: User, action_id: str) -> Response:
+    doc = db_s.get(Document, action_id)
+    if doc is not None:
+        db_s.delete(doc)
+        db_s.flush()
+    return RedirectResponse("/admin", status_code=302)
+
+
+# ---------- 设置 ----------
+@router.get("/admin/settings", include_in_schema=False)
+async def admin_settings(request: Request, user: User, saved: int = Query(0)) -> Response:
+    return render_tpl(
+        "admin_settings.html",
+        request=request,
+        title="设置",
+        active="settings",
+        width=_width(),
+        footer=_footer(),
+        brand=str(_site().get("brand") or ""),
+        saved=bool(saved),
+        base_url=str(request.base_url).rstrip("/"),
+    )
+
+
+@router.post("/admin/settings")
+async def admin_settings_save(
+    request: Request,
+    db_s: DB,
+    user: User,
+    image_width: int = Form(...),
+    footer: str = Form(""),
+    brand: str = Form(""),
+    new_password: str = Form(""),
+) -> Response:
+    width = max(360, min(2400, int(image_width)))
+    config.save({"site": {"image_width": width, "footer": footer, "brand": brand.strip()}})
+
+    if new_password.strip():
+        if len(new_password) < 6:
+            return render_tpl(
+                "admin_settings.html",
+                request=request,
+                title="设置",
+                active="settings",
+                width=width,
+                footer=footer,
+                brand=brand,
+                saved=False,
+                error="新密码至少 6 位。",
+                base_url=str(request.base_url).rstrip("/"),
+                status_code=400,
+            )
+        row = db_s.scalar(select(AdminUser).limit(1))
+        if row:
+            row.password_hash = security.hash_password(new_password)
+            db_s.flush()
+
+    # 渲染缓存里可能留着旧宽度/旧文末的结果，直接清掉
+    render._cache.clear()
+    return RedirectResponse("/admin/settings?saved=1", status_code=302)
+
+
+# ---------- 名称同步 ----------
+@router.post("/admin/api/sync-titles")
+async def sync_titles(request: Request, db_s: DB, user: User, force: int = Query(0)) -> JSONResponse:
+    """force=0 只更新超过 30 分钟没刷过的；force=1 无条件全刷。"""
+    docs = db_s.scalars(select(Document).order_by(Document.action_id)).all()
+    if not docs:
+        return JSONResponse({"ok": True, "updated": 0, "skipped": 0, "failed": [], "checked": 0})
+
+    cutoff = datetime.now() - timedelta(seconds=qkapi.TITLE_TTL_SECONDS)
+    if force:
+        targets = docs
+    else:
+        targets = [
+            d for d in docs if d.title is None or d.title_fetched_at is None or d.title_fetched_at < cutoff
+        ]
+
+    skipped = len(docs) - len(targets)
+    if not targets:
+        return JSONResponse({"ok": True, "updated": 0, "skipped": skipped, "failed": [], "checked": len(docs)})
+
+    results = await qkapi.fetch_titles([d.action_id for d in targets])
+    by_id = {d.action_id: d for d in targets}
+    now = datetime.now()
+    updated = 0
+    failed: list[dict] = []
+    for res in results:
+        doc = by_id.get(res.action_id)
+        if doc is None:
+            continue
+        doc.title_fetched_at = now
+        if res.title:
+            doc.title = res.title[:255]
+            updated += 1
+        else:
+            failed.append({"action_id": res.action_id, "reason": res.error or "接口未返回 title"})
+    db_s.flush()
+    return JSONResponse(
+        {"ok": True, "updated": updated, "skipped": skipped, "failed": failed, "checked": len(targets)}
+    )
+
+
+@router.get("/admin/api/doc/{action_id}")
+async def api_doc(db_s: DB, user: User, action_id: str) -> JSONResponse:
+    doc = db_s.get(Document, action_id)
+    return JSONResponse(
+        {
+            "action_id": action_id,
+            "content": doc.content if doc else "",
+            "title": doc.title if doc else None,
+            "exists": doc is not None,
+        }
+    )
+
+
+# ---------- 预览 ----------
+@router.get("/admin/thumb/{action_id}", include_in_schema=False)
+async def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Response:
+    """列表里的缩略预览：和公开链接同一套渲染，但不吃客户端缓存。"""
+    doc = db_s.get(Document, action_id)
+    content = doc.content if doc is not None else ""
+    return Response(
+        content=render.render_markdown(action_id, content, _width(), _footer()),
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/admin/preview")
+async def preview(request: Request, user: User, content: str = Form("")) -> Response:
+    return _png(render.render_markdown("__preview__", content, _width(), _footer()))
+
+
+@router.post("/admin/preview-body")
+async def preview_body(
+    request: Request,
+    user: User,
+    content: Annotated[str, Body(embed=True)] = "",
+) -> Response:
+    """给编辑器实时预览用（JSON 请求体）。"""
+    return _png(render.render_markdown("__preview__", content, _width(), _footer()))
+
+
+def _png(data: bytes) -> Response:
+    return Response(
+        content=data,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+def new_action_id() -> str:
+    return str(uuid.uuid4())
