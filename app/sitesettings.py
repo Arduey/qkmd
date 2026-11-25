@@ -43,3 +43,9 @@ def default_theme() -> str:
     from . import themes
 
     return themes.resolve(raw)
+
+
+# 这些路径被系统占用，不能作为文档名（动作 id）
+RESERVED_NAMES: frozenset[str] = frozenset(
+    {"admin", "login", "logout", "install", "static", "healthz", "favicon.ico", "robots.txt", "api"}
+)

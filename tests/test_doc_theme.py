@@ -86,8 +86,8 @@ def test_global_theme_applies(client):
     assert sum(dark) < 120, f"切到 dark 主题后背景应变深，实测 {dark}"
 
 
-def test_per_document_theme_overrides_global(client):
-    """单篇指定主题后，应覆盖全局默认。"""
+def test_document_theme_no_longer_overrides_global(client):
+    """单篇样式已取消：即使请求里带了 theme，也一律跟随后台全局设置。"""
     client.post(
         "/admin/settings",
         data={
@@ -99,28 +99,19 @@ def test_per_document_theme_overrides_global(client):
             "new_password": "",
         },
     )
+    # 故意带上单篇 theme=dark，应被忽略
     client.post("/admin/save", data={"action_id": UUID, "content": "内容", "theme": "dark"})
 
     corner = _corner(client)
-    assert sum(corner) < 120, f"单篇 dark 应生效，实测 {corner}"
+    assert corner[0] > 250, f"应仍为全局的浅色，实测 {corner}"
 
 
-def test_document_theme_can_be_cleared(client):
-    """把单篇主题清空应回到跟随全局。"""
-    client.post("/admin/save", data={"action_id": UUID, "content": "内容", "theme": "dark"})
-    assert sum(_corner(client)) < 120
-
-    client.post("/admin/save", data={"action_id": UUID, "content": "内容", "theme": ""})
-    assert _corner(client)[0] > 250
-
-
-def test_edit_page_shows_theme_selector(client):
-    client.post("/admin/save", data={"action_id": UUID, "content": "内容", "theme": "mint"})
+def test_edit_page_has_no_theme_selector(client):
+    """编辑页不再提供单篇样式下拉，改为提示跟随后台设置。"""
+    client.post("/admin/save", data={"action_id": UUID, "content": "内容"})
     html = client.get(f"/admin/edit/{UUID}").text
-    assert 'name="theme"' in html
-    assert "跟随默认" in html
-    # 当前主题应被选中
-    assert 'value="mint" selected' in html
+    assert 'name="theme"' not in html
+    assert "卡片样式跟随后台" in html
 
 
 def test_settings_page_shows_theme_choices(client):
@@ -130,12 +121,22 @@ def test_settings_page_shows_theme_choices(client):
         assert f'value="{tid}"' in html
 
 
-def test_changing_theme_invalidates_etag(client):
-    """换主题后 ETag 必须变，否则客户端一直用旧图。"""
-    client.post("/admin/save", data={"action_id": UUID, "content": "内容", "theme": ""})
+def test_changing_global_theme_invalidates_etag(client):
+    """改全局主题后 ETag 必须变，否则客户端一直用旧图。"""
+    client.post("/admin/save", data={"action_id": UUID, "content": "内容"})
     etag1 = client.get(f"/{UUID}").headers["etag"]
 
-    client.post("/admin/save", data={"action_id": UUID, "content": "内容", "theme": "magazine"})
+    client.post(
+        "/admin/settings",
+        data={
+            "image_width": "600",
+            "image_scale": "2",
+            "theme": "magazine",
+            "footer": "",
+            "brand": "",
+            "new_password": "",
+        },
+    )
     etag2 = client.get(f"/{UUID}").headers["etag"]
     assert etag1 != etag2
 
@@ -148,8 +149,20 @@ def test_invalid_theme_value_is_sanitised(client):
     assert r.headers["content-type"] == "image/png"
 
 
-def test_preview_accepts_theme(client):
-    r = client.post("/admin/preview", data={"content": "# 预览", "theme": "dark"})
+def test_preview_uses_global_theme(client):
+    """预览必须跟全局样式一致，不能有自己的样式参数。"""
+    client.post(
+        "/admin/settings",
+        data={
+            "image_width": "600",
+            "image_scale": "2",
+            "theme": "dark",
+            "footer": "",
+            "brand": "",
+            "new_password": "",
+        },
+    )
+    r = client.post("/admin/preview", data={"content": "# 预览"})
     assert r.status_code == 200
     img = Image.open(io.BytesIO(r.content)).convert("RGB")
     corner = img.getpixel((img.width - 5, img.height - 5))

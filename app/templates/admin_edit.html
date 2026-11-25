@@ -13,29 +13,28 @@
 
 <form id="doc-form" method="post" action="/admin/save">
   <div class="card" style="padding:16px;margin-bottom:16px">
-    <div class="row" style="align-items:flex-end">
+    <div class="idrow">
       <div class="field" style="margin:0">
         <label for="action_id">动作 id（文档名）</label>
         <input id="action_id" name="action_id" type="text" value="{{ action_id }}"
-               {% if not is_new %}readonly{% endif %}
                placeholder="如 0e21e127-769b-45a1-8237-478fce2fc838"
                pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required>
-        <div class="hint">
-          {% if is_new %}从 Quicker 动作详情页地址栏取；保存后不可修改。{% else %}动作 id 保存后不可修改。{% endif %}
-        </div>
-      </div>
-      <div class="field" style="margin:0;flex:0 0 15rem">
-        <label for="theme">卡片样式</label>
-        <select id="theme" name="theme">
-          <option value="">跟随默认（{{ default_theme }}）</option>
-          {% for tid, tname, tdesc in theme_choices %}
-          <option value="{{ tid }}" {% if theme == tid %}selected{% endif %}>{{ tname }}</option>
-          {% endfor %}
-        </select>
+        <input type="hidden" id="original_id" name="original_id" value="{{ action_id }}">
       </div>
       <div class="field" style="margin:0;flex:0 0 auto">
         <button class="btn ghost" type="button" id="btn-open" {% if not action_id %}disabled{% endif %}>打开图片</button>
       </div>
+    </div>
+    <div class="hint" style="margin-top:6px">
+      {% if is_new %}
+        从 Quicker 动作详情页地址栏取。
+      {% else %}
+        可修改。<strong>改名后旧链接会失效</strong>，引用旧地址的地方需要同步更新。
+      {% endif %}
+    </div>
+    <div class="hint" style="margin-top:6px">
+      卡片样式跟随后台「设置」里的默认样式（当前：<strong>{{ theme_name }}</strong>）。
+      <a href="/admin/settings">去设置</a>
     </div>
   </div>
 
@@ -104,7 +103,7 @@
       var resp = await fetch('/admin/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ content: ta.value, theme: themeSel ? themeSel.value : '' })
+        body: new URLSearchParams({ content: ta.value })
       });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       var blob = await resp.blob();
@@ -132,9 +131,7 @@
     timer = setTimeout(doPreview, 420);
   }
 
-  var themeSel = document.getElementById('theme');
   ta.addEventListener('input', function () { updateCounts(); schedule(); });
-  if (themeSel) { themeSel.addEventListener('change', doPreview); }
   aid.addEventListener('input', updateLink);
   openBtn.addEventListener('click', function () {
     var v = (aid.value || '').trim();
@@ -153,12 +150,22 @@
         body: new URLSearchParams({
           action_id: aid.value.trim(),
           content: ta.value,
-          theme: themeSel ? themeSel.value : ''
+          original_id: (document.getElementById('original_id') || {}).value || ''
         })
       });
       var data = await resp.json();
       if (!resp.ok || !data.ok) throw new Error(data.error || data.detail || '保存失败');
       saveState.textContent = '已保存 ' + new Date().toLocaleTimeString();
+
+      if (data.renamed) {
+        // 改名后要跳到新地址，否则 original_id 还是旧的，下次保存会再走一遍改名
+        toast('已改名，正在跳转…');
+        setTimeout(function () {
+          location.href = '/admin/edit/' + encodeURIComponent(data.action_id);
+        }, 600);
+        return;
+      }
+
       toast('已保存');
       if ({{ 'true' if is_new else 'false' }}) {
         setTimeout(function () { location.href = '/admin/edit/' + encodeURIComponent(data.action_id); }, 500);

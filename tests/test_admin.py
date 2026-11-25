@@ -302,3 +302,146 @@ def test_list_meta_is_visually_separated():
     assert "border-top" in meta
     # 两块底色必须不同，否则看不出分界
     assert "241, 243, 246" in thumb or "#f1f3f6" in thumb
+
+
+# ---------- 动作 id 改名 ----------
+
+def test_rename_document(client):
+    """改名：旧 id 消失、新 id 可用，内容与名称都保留。"""
+    from app import db
+    from app.models import Document
+    from datetime import datetime
+
+    old, new = UUID, "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+    _save(client, old, "# 原标题内容")
+    # 给个名称，验证改名不丢
+    with db.session() as s:
+        d = s.get(Document, old)
+        d.title = "乐乐授权"
+        d.title_fetched_at = datetime.now()
+
+    r = client.post(
+        "/admin/save",
+        data={"action_id": new, "content": "# 改名后内容", "original_id": old},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert data["renamed"] is True
+    assert data["action_id"] == new
+
+    with db.session() as s:
+        assert s.get(Document, old) is None, "旧记录应被删除"
+        moved = s.get(Document, new)
+        assert moved is not None
+        assert "改名后内容" in moved.content
+        assert moved.title == "乐乐授权", "改名不应丢掉动作名称"
+
+
+def test_rename_to_existing_id_is_rejected(client):
+    """改成一个已存在的 id 要被拒绝，不能覆盖别人的文档。"""
+    a, b = UUID, "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+    _save(client, a, "A 的内容")
+    _save(client, b, "B 的内容")
+
+    r = client.post("/admin/save", data={"action_id": b, "content": "想覆盖", "original_id": a})
+    assert r.status_code == 400
+    assert "已经存在" in r.json()["error"]
+
+    # 两边内容都不能被改动
+    assert "A 的内容" in client.get(f"/admin/api/doc/{a}").json()["content"]
+    assert "B 的内容" in client.get(f"/admin/api/doc/{b}").json()["content"]
+
+
+def test_rename_to_reserved_name_is_rejected(client):
+    _save(client, UUID, "内容")
+    for bad in ("admin", "login", "install", "static", "api"):
+        r = client.post("/admin/save", data={"action_id": bad, "content": "x", "original_id": UUID})
+        assert r.status_code == 400, bad
+        assert "保留" in r.json()["error"]
+
+
+def test_rename_validates_new_id_format(client):
+    _save(client, UUID, "内容")
+    for bad in ("带中文", "-abc", "a b", ""):
+        r = client.post("/admin/save", data={"action_id": bad, "content": "x", "original_id": UUID})
+        assert r.status_code == 400, bad
+
+
+def test_save_without_original_id_still_works(client):
+    """不传 original_id 时就是普通保存（新建/更新），不触发改名。"""
+    r = client.post("/admin/save", data={"action_id": UUID, "content": "内容"})
+    assert r.status_code == 200
+    assert r.json()["renamed"] is False
+
+    r2 = client.post("/admin/save", data={"action_id": UUID, "content": "内容2"})
+    assert r2.status_code == 200
+    assert r2.json()["renamed"] is False
+    assert "内容2" in client.get(f"/admin/api/doc/{UUID}").json()["content"]
+
+
+def test_same_id_with_original_is_not_rename(client):
+    """original_id 与 action_id 相同：视为普通保存。"""
+    _save(client, UUID, "内容")
+    r = client.post(
+        "/admin/save", data={"action_id": UUID, "content": "内容改", "original_id": UUID}
+    )
+    assert r.json()["renamed"] is False
+    assert "内容改" in client.get(f"/admin/api/doc/{UUID}").json()["content"]
+
+
+def test_renamed_document_serves_image_at_new_path(client):
+    """改名后新链接能出图，旧链接变成占位图。"""
+    old, new = UUID, "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+    _save(client, old, "# 内容")
+    client.post("/admin/save", data={"action_id": new, "content": "# 内容", "original_id": old})
+
+    assert client.get(f"/{new}").status_code == 200
+    # 旧 id 仍返回图片（占位），符合「不存在也返回占位图」的设计
+    assert client.get(f"/{old}").status_code == 200
+    body_new = client.get(f"/{new}").content
+    body_old = client.get(f"/{old}").content
+    assert body_new != body_old, "新旧地址内容应不同（旧的是占位图）"
+
+
+def test_edit_page_id_is_editable(client):
+    """编辑页的动作 id 输入框不能再是 readonly。"""
+    _save(client, UUID, "内容")
+    html = client.get(f"/admin/edit/{UUID}").text
+    assert 'id="action_id"' in html
+    assert "readonly" not in html.split('id="action_id"')[1].split(">")[0]
+    # 需要 original_id 隐藏字段来支持改名
+    assert 'name="original_id"' in html
+
+
+def test_id_row_layout_alignment():
+    """动作 id 行对齐：hint 必须在 flex 行之外。
+
+    否则 align-items:flex-end 对齐的是含 hint 的整个 field 底部，
+    按钮会掉到 hint 下方（实测错位 45px）。
+    """
+    from pathlib import Path
+
+    tpl = (
+        Path(__file__).resolve().parent.parent / "app" / "templates" / "admin_edit.html"
+    ).read_text(encoding="utf-8")
+    row = tpl.split('class="idrow"', 1)[1].split("</div>\n    <div class=\"hint\"", 1)[0]
+    assert 'class="hint"' not in row, "hint 不能放在 .idrow 里面"
+
+    css = (Path(__file__).resolve().parent.parent / "app" / "static" / "app.css").read_text(
+        encoding="utf-8"
+    )
+    block = css.split(".idrow {", 1)[1].split("}", 1)[0]
+    assert "align-items: flex-end" in block
+    assert "gap" in block
+
+
+def test_edit_page_no_per_document_theme():
+    """编辑页不再有单篇样式下拉，改为提示跟随后台设置。"""
+    from pathlib import Path
+
+    tpl = (
+        Path(__file__).resolve().parent.parent / "app" / "templates" / "admin_edit.html"
+    ).read_text(encoding="utf-8")
+    assert 'name="theme"' not in tpl
+    assert "卡片样式跟随后台" in tpl

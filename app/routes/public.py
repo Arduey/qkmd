@@ -9,12 +9,12 @@ from sqlalchemy import select
 
 from .. import config, db, render, themes
 from ..models import Document
+from ..sitesettings import RESERVED_NAMES as RESERVED
 from ..sitesettings import footer as _footer, scale as _scale, width as _width
 
 router = APIRouter()
 
-# 允许动作 id 里出现点、下划线、连字符；排除其它后台前缀
-RESERVED = {"admin", "login", "logout", "install", "static", "healthz", "favicon.ico", "robots.txt", "api"}
+# 允许动作 id 里出现点、下划线、连字符；排除其它后台前缀（共享定义）
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 PLACEHOLDER = "# 内容暂未创建"
@@ -54,21 +54,18 @@ def document_image(request: Request, action_id: str) -> Response:
         return _png(placeholder_image())
 
     content = ""
-    doc_theme = None
     try:
         with db.session() as s:
             doc = s.scalar(select(Document).where(Document.action_id == action_id))
-            if doc is not None:
-                doc_theme = doc.theme
-                if doc.content:
-                    content = doc.content
+            if doc is not None and doc.content:
+                content = doc.content
     except Exception:
         # 数据库暂时不可用时也要能出图，按「内容暂未创建」处理
         content = ""
 
     width, footer, scale = _width(), _footer(), _scale()
-    # 单篇指定了样式就优先用它，否则跟随后台全局默认
-    theme_name = themes.resolve(doc_theme or _default_theme())
+    # 样式统一由后台全局设置决定，不再支持单篇覆盖
+    theme_name = _default_theme()
     theme = themes.get(theme_name)
 
     # 倍数与主题都必须进 ETag，否则改了设置客户端还拿旧图

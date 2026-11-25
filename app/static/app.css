@@ -92,6 +92,16 @@ textarea { resize: vertical; line-height: 1.65; font-family: var(--mono); font-s
 .row { display: flex; gap: 14px; }
 .row > * { flex: 1; }
 
+/* 动作 id 一行：输入框自适应，按钮固定宽度，两者底边对齐。
+   不能用 .row —— 它会把所有子项都 flex:1，导致按钮被拉宽、label 高度不一致而错位。 */
+.idrow {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.idrow > .field:first-child { flex: 1 1 auto; min-width: 0; }
+.idrow .btn { height: 38px; }
+
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   padding: 9px 16px; border-radius: 8px; border: 1px solid transparent;

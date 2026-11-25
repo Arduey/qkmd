@@ -14,6 +14,7 @@ from .. import config, db, qkapi, render, security, themes
 from ..errors import NeedLogin
 from ..models import AdminUser, Document
 from ..sitesettings import (
+    RESERVED_NAMES,
     default_theme as _default_theme,
     footer as _footer,
     scale as _scale,
@@ -112,9 +113,7 @@ def admin_new(request: Request, user: User) -> Response:
         content="",
         width=_width(),
         scale=_scale(),
-        theme="",
-        default_theme=_default_theme(),
-        theme_choices=themes.choices(),
+        theme_name=_default_theme(),
         footer=_footer(),
         is_new=True,
         base_url=str(request.base_url).rstrip("/"),
@@ -134,9 +133,7 @@ def admin_edit(request: Request, db_s: DB, user: User, action_id: str) -> Respon
         content=doc.content if doc else "",
         width=_width(),
         scale=_scale(),
-        theme=(doc.theme or "") if doc else "",
-        default_theme=_default_theme(),
-        theme_choices=themes.choices(),
+        theme_name=_default_theme(),
         footer=_footer(),
         is_new=doc is None,
         base_url=str(request.base_url).rstrip("/"),
@@ -151,26 +148,57 @@ def admin_save(
     user: User,
     action_id: str = Form(""),
     content: str = Form(""),
-    theme: str = Form(""),
+    original_id: str = Form(""),
 ) -> Response:
+    """保存文档。original_id 非空且与 action_id 不同时，视为改名。"""
     aid = action_id.strip()
+    old = original_id.strip()
+
     if not ACTION_ID_RE.match(aid):
         return JSONResponse({"ok": False, "error": "动作 id 只能包含字母、数字、点、下划线和连字符，且不能以符号开头。"}, status_code=400)
+    if aid.lower() in RESERVED_NAMES:
+        return JSONResponse({"ok": False, "error": f"「{aid}」是系统保留路径，换一个名字。"}, status_code=400)
 
-    # 空字符串表示「跟随全局默认主题」
-    picked = theme.strip()
-    saved_theme = themes.resolve(picked) if picked else None
+    renaming = bool(old) and old != aid
 
-    doc = db_s.get(Document, aid)
-    if doc is None:
-        doc = Document(action_id=aid, content=content, title=None, theme=saved_theme)
+    if not renaming:
+        # 普通保存（新建或原地更新）
+        doc = db_s.get(Document, aid)
+        if doc is None:
+            doc = Document(action_id=aid, content=content, title=None)
+            db_s.add(doc)
+        else:
+            doc.content = content
+        doc.updated_at = datetime.now()
+        db_s.flush()
+        return JSONResponse({"ok": True, "action_id": aid, "renamed": False})
+
+    # 改名：action_id 是主键，直接改不靠谱，改为「建新行 → 删旧行」
+    if db_s.get(Document, aid) is not None:
+        return JSONResponse({"ok": False, "error": f"「{aid}」已经存在，换一个名字。"}, status_code=400)
+
+    src = db_s.get(Document, old)
+    if src is None:
+        # 旧记录不存在（可能并发删除了），当作新建处理
+        doc = Document(action_id=aid, content=content, title=None)
         db_s.add(doc)
-    else:
-        doc.content = content
-        doc.theme = saved_theme
-    doc.updated_at = datetime.now()
+        doc.updated_at = datetime.now()
+        db_s.flush()
+        return JSONResponse({"ok": True, "action_id": aid, "renamed": False})
+
+    # 保留标题与抓取时间，改名不该丢掉名称
+    new_doc = Document(
+        action_id=aid,
+        content=content,
+        title=src.title,
+        title_fetched_at=src.title_fetched_at,
+        created_at=src.created_at,
+    )
+    new_doc.updated_at = datetime.now()
+    db_s.add(new_doc)
+    db_s.delete(src)
     db_s.flush()
-    return JSONResponse({"ok": True, "action_id": aid, "created": doc.created_at is not None})
+    return JSONResponse({"ok": True, "action_id": aid, "renamed": True, "old_id": old})
 
 
 @router.post("/admin/delete/{action_id}")
@@ -315,7 +343,8 @@ def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Response:
     """列表里的缩略预览：和公开链接同一套渲染，但不吃客户端缓存。"""
     doc = db_s.get(Document, action_id)
     content = doc.content if doc is not None else ""
-    theme_name = themes.resolve((doc.theme if doc else None) or _default_theme())
+    # 样式统一跟随全局设置
+    theme_name = _default_theme()
     return Response(
         content=render.render_markdown(
             action_id,
@@ -331,8 +360,9 @@ def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Response:
     )
 
 
-def _render_preview(content: str, theme: str) -> bytes:
-    name = themes.resolve(theme.strip() or _default_theme())
+def _render_preview(content: str) -> bytes:
+    """预览固定用全局样式，和最终出图保持一致。"""
+    name = _default_theme()
     return render.render_markdown(
         "__preview__",
         content,
@@ -345,10 +375,8 @@ def _render_preview(content: str, theme: str) -> bytes:
 
 
 @router.post("/admin/preview")
-def preview(
-    request: Request, user: User, content: str = Form(""), theme: str = Form("")
-) -> Response:
-    return _png(_render_preview(content, theme))
+def preview(request: Request, user: User, content: str = Form("")) -> Response:
+    return _png(_render_preview(content))
 
 
 @router.post("/admin/preview-body")
@@ -356,10 +384,9 @@ def preview_body(
     request: Request,
     user: User,
     content: Annotated[str, Body(embed=True)] = "",
-    theme: Annotated[str, Body(embed=True)] = "",
 ) -> Response:
     """给编辑器实时预览用（JSON 请求体）。"""
-    return _png(_render_preview(content, theme))
+    return _png(_render_preview(content))
 
 
 def _png(data: bytes) -> Response:
