@@ -11,6 +11,8 @@
 
 ## 快速开始
 
+需要 **Python 3.10+**（模型里用了 `str | None` 这类联合类型，SQLAlchemy 会在运行期解析它们）。
+
 ```bash
 pip install -r requirements.txt
 python run.py            # 默认 0.0.0.0:8000，可用 PORT 环境变量覆盖
