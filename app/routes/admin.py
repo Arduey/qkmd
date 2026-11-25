@@ -54,7 +54,7 @@ def _footer() -> str:
 
 # ---------- 登录 / 退出 ----------
 @router.get("/login", include_in_schema=False)
-async def login_page(request: Request) -> Response:
+def login_page(request: Request) -> Response:
     if not config.is_installed():
         return RedirectResponse("/install", status_code=302)
     if current_user(request):
@@ -63,7 +63,7 @@ async def login_page(request: Request) -> Response:
 
 
 @router.post("/login", include_in_schema=False)
-async def login_submit(request: Request, db_s: DB, username: str = Form(...), password: str = Form(...)) -> Response:
+def login_submit(request: Request, db_s: DB, username: str = Form(...), password: str = Form(...)) -> Response:
     if not config.is_installed():
         return RedirectResponse("/install", status_code=302)
     row = db_s.scalar(select(AdminUser).limit(1))
@@ -84,7 +84,7 @@ async def login_submit(request: Request, db_s: DB, username: str = Form(...), pa
 
 
 @router.post("/logout", include_in_schema=False)
-async def logout() -> Response:
+def logout() -> Response:
     resp = RedirectResponse("/login", status_code=302)
     resp.delete_cookie(security.COOKIE_NAME, path="/")
     return resp
@@ -92,7 +92,7 @@ async def logout() -> Response:
 
 # ---------- 列表 ----------
 @router.get("/admin", include_in_schema=False)
-async def admin_index(request: Request, db_s: DB, user: User) -> Response:
+def admin_index(request: Request, db_s: DB, user: User) -> Response:
     docs = db_s.scalars(select(Document).order_by(Document.updated_at.desc(), Document.action_id)).all()
     base = str(request.base_url).rstrip("/")
     return render_tpl(
@@ -108,7 +108,7 @@ async def admin_index(request: Request, db_s: DB, user: User) -> Response:
 
 
 @router.get("/admin/new", include_in_schema=False)
-async def admin_new(request: Request, user: User) -> Response:
+def admin_new(request: Request, user: User) -> Response:
     return render_tpl(
         "admin_edit.html",
         request=request,
@@ -125,7 +125,7 @@ async def admin_new(request: Request, user: User) -> Response:
 
 
 @router.get("/admin/edit/{action_id}", include_in_schema=False)
-async def admin_edit(request: Request, db_s: DB, user: User, action_id: str) -> Response:
+def admin_edit(request: Request, db_s: DB, user: User, action_id: str) -> Response:
     doc = db_s.get(Document, action_id)
     return render_tpl(
         "admin_edit.html",
@@ -144,7 +144,7 @@ async def admin_edit(request: Request, db_s: DB, user: User, action_id: str) -> 
 
 # ---------- 保存 / 删除 ----------
 @router.post("/admin/save")
-async def admin_save(
+def admin_save(
     request: Request,
     db_s: DB,
     user: User,
@@ -167,7 +167,7 @@ async def admin_save(
 
 
 @router.post("/admin/delete/{action_id}")
-async def admin_delete(request: Request, db_s: DB, user: User, action_id: str) -> Response:
+def admin_delete(request: Request, db_s: DB, user: User, action_id: str) -> Response:
     doc = db_s.get(Document, action_id)
     if doc is not None:
         db_s.delete(doc)
@@ -177,7 +177,7 @@ async def admin_delete(request: Request, db_s: DB, user: User, action_id: str) -
 
 # ---------- 设置 ----------
 @router.get("/admin/settings", include_in_schema=False)
-async def admin_settings(request: Request, user: User, saved: int = Query(0)) -> Response:
+def admin_settings(request: Request, user: User, saved: int = Query(0)) -> Response:
     return render_tpl(
         "admin_settings.html",
         request=request,
@@ -192,7 +192,7 @@ async def admin_settings(request: Request, user: User, saved: int = Query(0)) ->
 
 
 @router.post("/admin/settings")
-async def admin_settings_save(
+def admin_settings_save(
     request: Request,
     db_s: DB,
     user: User,
@@ -271,7 +271,7 @@ async def sync_titles(request: Request, db_s: DB, user: User, force: int = Query
 
 
 @router.get("/admin/api/doc/{action_id}")
-async def api_doc(db_s: DB, user: User, action_id: str) -> JSONResponse:
+def api_doc(db_s: DB, user: User, action_id: str) -> JSONResponse:
     doc = db_s.get(Document, action_id)
     return JSONResponse(
         {
@@ -285,7 +285,7 @@ async def api_doc(db_s: DB, user: User, action_id: str) -> JSONResponse:
 
 # ---------- 预览 ----------
 @router.get("/admin/thumb/{action_id}", include_in_schema=False)
-async def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Response:
+def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Response:
     """列表里的缩略预览：和公开链接同一套渲染，但不吃客户端缓存。"""
     doc = db_s.get(Document, action_id)
     content = doc.content if doc is not None else ""
@@ -297,12 +297,12 @@ async def thumb(request: Request, db_s: DB, user: User, action_id: str) -> Respo
 
 
 @router.post("/admin/preview")
-async def preview(request: Request, user: User, content: str = Form("")) -> Response:
+def preview(request: Request, user: User, content: str = Form("")) -> Response:
     return _png(render.render_markdown("__preview__", content, _width(), _footer()))
 
 
 @router.post("/admin/preview-body")
-async def preview_body(
+def preview_body(
     request: Request,
     user: User,
     content: Annotated[str, Body(embed=True)] = "",

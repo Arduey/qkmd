@@ -15,6 +15,8 @@ FONT_DIR = BASE_DIR / "assets" / "fonts"
 
 _lock = threading.RLock()
 _cache: dict[str, Any] | None = None
+# 缓存对应的文件指纹 (mtime_ns, size)；多 worker / 多进程部署下靠它感知别的进程写盘
+_cache_stamp: tuple[int, int] | None = None
 
 DEFAULTS: dict[str, Any] = {
     "installed": False,
@@ -51,13 +53,25 @@ def ensure_dirs() -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 
+def _stamp() -> tuple[int, int] | None:
+    """配置文件的 (mtime_ns, size)。文件不存在返回 None。"""
+    try:
+        st = CONFIG_PATH.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
 def load() -> dict[str, Any]:
-    global _cache
+    global _cache, _cache_stamp
     with _lock:
-        if _cache is not None:
+        stamp = _stamp()
+        # 指纹没变才复用缓存：gunicorn 多 worker 时，安装向导在 A 进程写盘，
+        # B 进程必须靠 mtime 变化重新读取，否则会一直以为「未安装」。
+        if _cache is not None and stamp == _cache_stamp:
             return _cache
         data = dict(DEFAULTS)
-        if CONFIG_PATH.exists():
+        if stamp is not None:
             try:
                 data = _merge(DEFAULTS, json.loads(CONFIG_PATH.read_text("utf-8")))
             except Exception:
@@ -65,12 +79,18 @@ def load() -> dict[str, Any]:
         if not data.get("secret_key"):
             data["secret_key"] = secrets.token_hex(32)
         _cache = data
+        _cache_stamp = stamp
         return data
+
+
+def revision() -> tuple[int, int] | None:
+    """当前配置的指纹，供其它模块判断「配置是否换过」。"""
+    return _stamp()
 
 
 def save(patch: dict[str, Any]) -> dict[str, Any]:
     """把 patch 深合并进配置并落盘。"""
-    global _cache
+    global _cache, _cache_stamp
     with _lock:
         data = _merge(load(), patch)
         ensure_dirs()
@@ -82,13 +102,15 @@ def save(patch: dict[str, Any]) -> dict[str, Any]:
         except OSError:
             pass
         _cache = data
+        _cache_stamp = _stamp()
         return data
 
 
 def reload() -> dict[str, Any]:
-    global _cache
+    global _cache, _cache_stamp
     with _lock:
         _cache = None
+        _cache_stamp = None
     return load()
 
 

@@ -49,7 +49,12 @@ def _png(data: bytes, etag: str | None = None) -> Response:
 
 
 @router.get("/{action_id}", include_in_schema=False)
-async def document_image(request: Request, action_id: str) -> Response:
+def document_image(request: Request, action_id: str) -> Response:
+    """同步 def：内部是同步 DB 查询 + CPU 密集渲染。
+
+    FastAPI 会把同步路由放到线程池执行，不会阻塞事件循环；
+    若写成 async def，图一多就会让同 worker 的其它请求排队。
+    """
     if action_id in RESERVED or not NAME_RE.match(action_id):
         return _png(placeholder_image())
 

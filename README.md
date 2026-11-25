@@ -99,17 +99,108 @@ python -m pytest tests/ -q
 覆盖：渲染器（宽度/限幅/空内容/中文覆盖）、安装向导全流程、后台保存与列表、
 名称同步的三种情况（30 分钟内跳过 / 过期刷新 / 失败上报）、公开链接出图与占位兜底。
 
-## 部署提示
+## 部署（宝塔「Python 项目」按表单填）
 
-`run.py` 读取 `PORT` / `HOST` 环境变量。生产环境建议用反向代理把域名指向它：
+下面按面板表单的字段逐个说明。**有两个字段填错会直接起不来**，先看这两条：
+
+> ⚠️ **「通讯协议」必须选 `asgi`**。FastAPI 是 ASGI 应用，选 `wsgi` 时
+> gunicorn 的默认 sync worker 会按 `wsgi(environ, start_response)` 两参数调用它，
+> 直接抛 `TypeError: FastAPI.__call__() missing 1 required positional argument: 'send'`，
+> 表现为站点 502、日志里一片报错。
+>
+> ⚠️ **「启动方式」不要选 `uwsgi`**。uwsgi 只支持 WSGI，同样跑不了 FastAPI。
+
+### 字段对照
+
+| 表单字段 | 填什么 | 说明 |
+| --- | --- | --- |
+| 项目名称 | `qkmd` | 只用于面板显示，随意 |
+| 项目端口 | `8000` | **必须与进程实际监听的端口一致**，nginx 反代会指向它 |
+| Python环境 | 选 3.10 以上的环境 | 代码用了 `str \| None` 联合类型，SQLAlchemy 会在运行期解析 |
+| 启动方式 | `命令行启动`（推荐）或 `gunicorn` | 下面分别说明 |
+| 项目路径 | 代码所在目录，如 `/www/wwwroot/qkmd` | 该目录下应能看到 `app/`、`assets/`、`requirements.txt` |
+| 入口文件 | `app/main.py` | 与「应用名称」拼成 `app.main:app` |
+| 通讯协议 | **`asgi`** | 见上方警告 |
+| 应用名称 | `app` | 与「入口文件」拼成 `模块:变量` |
+| 环境变量 | `无` | 不需要额外变量 |
+| 启动用户 | `www` | 见下方「目录权限」 |
+| 安装依赖包 | `requirements.txt` | 相对项目路径；面板会执行 `pip install -r` |
+| 项目初始化命令 | **留空** | 不需要建表/迁移，安装向导会自动建库建表 |
+
+入口文件与应用名称的拼法（几种都能用，`main.py`、`run.py` 也导出了 `app`）：
+
+| 入口文件 | 应用名称 | 实际加载目标 |
+| --- | --- | --- |
+| `app/main.py` | `app` | `app.main:app` |
+| `main.py` | `app` | `main:app` |
+| `run.py` | `app` | `run:app` |
+
+### 启动方式 A：命令行启动（推荐）
+
+坑最少，端口和参数都自己掌控。启动命令：
+
+```bash
+uvicorn app.main:app --host 127.0.0.1 --port 8000 \
+  --workers 2 --proxy-headers --forwarded-allow-ips=*
+```
+
+- `--proxy-headers --forwarded-allow-ips=*` 让后台显示的链接是 `https://域名/动作id`
+  而不是 `http://127.0.0.1:8000/...`（面板通常在 nginx 后面）。
+- `--workers 2` 起两个进程；配置与渲染缓存已按跨进程安全设计（见下方「多进程」）。
+- 想用项目自带的启动器，命令也可以写 `python run.py`，它读 `PORT` / `HOST` 环境变量。
+
+### 启动方式 B：gunicorn
+
+面板会用 `gunicorn` 拉起进程，需要把上面两个字段填对：
+
+- 通讯协议：`asgi`（面板据此换上 ASGI worker class）
+- 入口文件 `app/main.py` + 应用名称 `app`
+
+`gunicorn` 已加入 `requirements.txt`。启动后如果站点 502，先看面板日志：
+若报 `Worker class ... not found` 或 `TypeError ... 'send'`，说明 worker class
+没换成 ASGI 的，改用「命令行启动」即可绕开。
+
+### 目录权限
+
+安装向导要往 `instance/` 写配置文件，**该目录必须对启动用户可写**：
+
+```bash
+cd /www/wwwroot/qkmd
+mkdir -p instance && chown -R www:www instance && chmod 750 instance
+```
+
+`instance/config.json` 里有数据库密码，程序会把它设成 `600`。
+
+### 反向代理
+
+站点的 nginx 配置（宝塔「网站 → 设置 → 反向代理」指向上面的项目端口）：
 
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:8000;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Real-IP $remote_addr;
 }
 ```
 
-`instance/` 目录必须对进程可写（安装向导要往里写配置）。
+图片响应用的是 `Cache-Control: public, max-age=60` + `ETag`，不要在这一层再加长缓存，
+否则改了文档内容要等很久才生效。
+
+### 部署后自检
+
+1. 打开 `https://你的域名/` → 首次应自动跳到 `/install`
+2. 第 1 步填 MySQL（库不存在会自动建），第 2 步建管理员并设图片宽度、文末内容
+3. 进后台 → 新建文档 → 填动作 id 和 Markdown → 保存
+4. 打开 `https://你的域名/动作id` → 应返回一张 PNG
+5. 随便打开一个不存在的 id → 也应返回「内容暂未创建」的图片（不是 404）
+
+### 多进程
+
+`--workers N` 时多个进程各自持有内存缓存，已做如下处理：
+
+- **配置**：按文件 `mtime + size` 指纹判断失效，任进程写盘后其它进程立即读到
+  （否则会出现「装完了别的 worker 还跳 /install」「改宽度不生效」）。
+- **渲染**：字体对象按线程隔离，结果缓存加锁，同内容同宽度输出稳定。
+- **渲染耗时**：属于 CPU 密集操作，路由用同步 `def` 交给线程池，不阻塞事件循环。

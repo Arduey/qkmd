@@ -5,6 +5,7 @@ Noto Sans SC 覆盖中文与拉丁字母，DejaVu Sans Mono 覆盖代码里的�
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -56,9 +57,36 @@ def _coverage() -> dict[str, set[int]]:
     return out
 
 
-@lru_cache(maxsize=512)
+_local = threading.local()
+
+
+def _font_cache() -> dict[tuple[str, int], ImageFont.FreeTypeFont]:
+    cache = getattr(_local, "fonts", None)
+    if cache is None:
+        cache = {}
+        _local.fonts = cache
+    return cache
+
+
 def _font(path_str: str, size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(path_str, size)
+    """每个线程独立持有一份字体对象。
+
+    Pillow 的 FreeTypeFont 内部包着一个 FT_Face，getlength()/draw() 都不是
+    线程安全的。同步路由会跑在 Starlette 的线程池里，多个请求可能并发渲染，
+    共享同一个字体对象会读到错乱的度量甚至崩溃，所以按线程缓存。
+    """
+    cache = _font_cache()
+    key = (path_str, size)
+    font = cache.get(key)
+    if font is None:
+        font = ImageFont.truetype(path_str, size)
+        cache[key] = font
+    return font
+
+
+def clear_thread_fonts() -> None:
+    """清掉当前线程的字体缓存（换字体文件后调用）。"""
+    _font_cache().clear()
 
 
 class FontBook:

@@ -9,3 +9,6 @@ python-multipart>=0.0.9
 markdown-it-py>=3.0
 httpx>=0.27
 itsdangerous>=2.1
+# gunicorn 启动方式（宝塔「通讯协议」选 asgi）需要它：
+# uvicorn 的 UvicornWorker 依赖 gunicorn 才能导入。用命令行启动 uvicorn 时可不装。
+gunicorn>=21

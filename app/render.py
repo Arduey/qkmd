@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -24,6 +25,8 @@ MAX_WIDTH = 2400
 
 _cache: dict[str, bytes] = {}
 _CACHE_MAX = 96
+# 结果缓存在线程池里会被并发读写，Pillow 渲染本身也必须串行化保护字体的度量状态
+_lock = threading.RLock()
 
 
 @dataclass(frozen=True)
@@ -528,10 +531,17 @@ def render_markdown(
     *,
     use_cache: bool = True,
 ) -> bytes:
-    """把文档（正文 + 固定文末）渲染为 PNG 字节。"""
+    """把文档（正文 + 固定文末）渲染为 PNG 字节。
+
+    同步 CPU 密集操作，必须在线程池里调用（路由用同步 def 即可），
+    否则会阻塞事件循环，让同一个 worker 上的其它请求排队。
+    """
     key = cache_key(action_id, content, width, footer)
-    if use_cache and key in _cache:
-        return _cache[key]
+    if use_cache:
+        with _lock:
+            hit = _cache.get(key)
+        if hit is not None:
+            return hit
 
     body = (content or "").strip() or "# 内容暂未创建"
     blocks = mdparse.parse(body)
@@ -544,9 +554,10 @@ def render_markdown(
     png = layout.render()
 
     if use_cache:
-        if len(_cache) >= _CACHE_MAX:
-            _cache.pop(next(iter(_cache)))
-        _cache[key] = png
+        with _lock:
+            if len(_cache) >= _CACHE_MAX:
+                _cache.pop(next(iter(_cache)))
+            _cache[key] = png
     return png
 
 

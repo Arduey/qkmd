@@ -42,7 +42,7 @@ async def healthz() -> Response:
 
 
 @app.exception_handler(NotFound)
-async def not_found(request: Request, exc) -> Response:
+def not_found(request: Request, exc) -> Response:
     if request.url.path.startswith(("/admin", "/install", "/static", "/healthz")):
         return HTMLResponse(
             render("not_found.html", request=request, title="页面不存在"), status_code=404

@@ -12,14 +12,14 @@ router = APIRouter()
 
 
 @router.get("/install", include_in_schema=False)
-async def install_page(request: Request) -> Response:
+def install_page(request: Request) -> Response:
     if config.is_installed():
         return RedirectResponse("/admin", status_code=302)
     return render("install.html", request=request, title="安装向导", step=1, error=None, form={})
 
 
 @router.post("/install", include_in_schema=False)
-async def install_submit(
+def install_submit(
     request: Request,
     host: str = Form("127.0.0.1"),
     port: int = Form(3306),
@@ -78,7 +78,7 @@ async def install_submit(
 
 
 @router.post("/install/finish", include_in_schema=False)
-async def install_finish(
+def install_finish(
     request: Request,
     username: str = Form(...),
     user_password: str = Form(...),
