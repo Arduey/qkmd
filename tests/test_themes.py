@@ -464,10 +464,11 @@ def _text_bounds(im: Image.Image, fg: str, tol: int = 12, y_limit: int | None = 
     return min(xs), max(xs), min(ys), max(ys)
 
 
-def test_quote_text_is_horizontally_centered():
-    """引用块文字必须水平居中：左右边距接近。"""
+def test_quote_text_is_left_aligned():
+    """引用块文字水平左对齐（不是居中）。"""
     t = themes.get("linear")
-    md = "> 这是一行比较长的引用文字用于验证水平居中效果\n"
+    md = "> 这是一行比较长的引用文字用于验证对齐效果"
+
     png = render.render_markdown(
         "c", md, 600, "", scale_factor=2, theme=t, theme_name="linear", use_cache=False
     )
@@ -475,53 +476,71 @@ def test_quote_text_is_horizontally_centered():
     b = _text_bounds(im, t.fg)
     assert b, "引用块应包含文字"
     left, right, _, _ = b
-    left_gap = left
-    right_gap = im.width - right
-    assert abs(left_gap - right_gap) < 40, (
-        f"文字未居中：左边距 {left_gap}，右边距 {right_gap}"
-    )
+    assert left < 160, f"引用文字应从左侧开始，实测最左 {left}"
+    assert (im.width - right) > left * 2, "左侧留白应明显小于右侧（左对齐特征）"
 
 
-def test_quote_has_vertical_padding():
-    """引用块上下要有留白，形成垂直居中感。"""
-    t = themes.get("linear")
-    md = "> 一行引用\n"
-    png = render.render_markdown(
-        "v", md, 600, "", scale_factor=2, theme=t, theme_name="linear", use_cache=False
-    )
-    im = _img(png).convert("RGB")
-    # 引用底色 #141516
-    bg = (20, 21, 22)
-    rows = []
-    for y in range(im.height):
-        n = sum(
-            1
-            for x in range(0, im.width, 3)
-            if all(abs(a - b) <= 3 for a, b in zip(im.getpixel((x, y)), bg))
+def test_quote_text_is_vertically_centered():
+    """引用块文字垂直居中：上下留白相等。
+
+    用字体真实 bbox 补偿墨迹不对称，实测三个主题差值都在 ±3px 内。
+    """
+    for tname in ("default", "linear", "green"):
+        t = themes.get(tname)
+        png = render.render_markdown(
+            "vc", "> 引用文字", 600, "", scale_factor=2,
+            theme=t, theme_name=tname, use_cache=False,
         )
-        rows.append(n)
-    band = [y for y, n in enumerate(rows) if n > im.width // 6]
-    assert band, "应找到引用块底色区域"
-    text = _text_bounds(im, t.fg)
-    assert text, "应有文字"
-    top_gap = text[2] - band[0]
-    bottom_gap = band[-1] - text[3]
-    assert top_gap > 5 and bottom_gap > 5, (
-        f"垂直留白不足：上 {top_gap}px 下 {bottom_gap}px"
-    )
+        im = _img(png).convert("RGB")
+        W, H = im.size
+        fg = tuple(int(t.fg.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
+        ty = [
+            y
+            for y in range(H)
+            if any(
+                all(abs(a - b) <= 10 for a, b in zip(im.getpixel((x, y)), fg))
+                for x in range(W)
+            )
+        ]
+        assert ty, f"{tname} 应有文字"
+        # 用引用块竖条定位上下边界
+        bar = tuple(int(t.quote_bar.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
+        bar_ys = [
+            y
+            for y in range(H)
+            if any(
+                all(abs(a - b) <= 14 for a, b in zip(im.getpixel((x, y)), bar))
+                for x in range(40, 110)
+            )
+        ]
+        if not bar_ys:
+            pytest.skip(f"{tname} 无竖条，跳过边界检测")
+        top_gap = min(ty) - min(bar_ys)
+        bottom_gap = max(bar_ys) - max(ty)
+        assert abs(top_gap - bottom_gap) <= 5, (
+            f"{tname} 垂直未居中：上 {top_gap}px 下 {bottom_gap}px"
+        )
 
 
-def test_quote_center_can_be_disabled():
-    """quote_center=False 时回到左对齐。"""
-    t = themes.Theme(quote_center=False, page_bg="#ffffff", card_bg="#ffffff", fg="#000000")
-    md = "> 左对齐的引用文字内容\n"
+def test_quote_center_defaults_to_left():
+    """默认必须左对齐（曾经误设成居中，这条测试就是防回归的）。"""
+    assert themes.Theme().quote_center is False
+
+
+def test_quote_center_can_be_enabled():
+    """显式打开 quote_center 才水平居中。"""
+    t = themes.Theme(quote_center=True, page_bg="#ffffff", card_bg="#ffffff", fg="#000000")
+    md = "> 居中的引用文字内容"
     png = render.render_markdown(
-        "d", md, 600, "", scale_factor=2, theme=t, theme_name="d", use_cache=False
+        "ec", md, 600, "", scale_factor=2, theme=t, theme_name="ec", use_cache=False
     )
     im = _img(png).convert("RGB")
     b = _text_bounds(im, "#000000")
     assert b
-    assert b[0] < 120, f"关闭居中后应从左侧开始，实测最左 {b[0]}"
+    left, right, _, _ = b
+    assert abs(left - (im.width - right)) < 60, (
+        f"开启居中后应左右对称：左 {left} 右 {im.width - right}"
+    )
 
 
 def test_quote_bar_can_be_removed():

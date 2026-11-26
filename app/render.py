@@ -116,7 +116,7 @@ class Theme:
     quote_shadow: bool = False
     quote_bar_width: float = 3.5
     quote_padding_y: float = 10.0  # 引用块上下留白（文字垂直居中）
-    quote_center: bool = True  # 引用块文字水平居中
+    quote_center: bool = False  # 引用块文字是否水平居中（默认左对齐；垂直居中由 quote_padding_y 保证）
 
 
 @dataclass
@@ -533,11 +533,33 @@ class Layout:
                 # 引用块文字水平居中；上下留白让它垂直居中
                 vpad = self.px(t.quote_padding_y)
                 self.y += vpad
+                content_top = self.y
                 self.blocks(
                     b.blocks, inner_x, inner_w, align="center" if t.quote_center else "left"
                 )
-                self.y += vpad
-                block_h = max(0.0, self.y - start)
+                # blocks() 末尾会额外加段间距，扣掉它才能让上下留白相等。
+                # 注意不能按 t.para_gap 扣：实际加的是 self.px(t.para_gap)，
+                # 且不同主题字号不同，用实际差值更可靠。
+                trailing = self.px(t.para_gap)
+                content_bottom = max(content_top, self.y - trailing)
+                content_h = content_bottom - content_top
+
+                # 墨迹垂直居中。文字用基线定位，字形墨迹相对行框并不上下对称：
+                #   layout 起点 -> 墨迹顶 = asc + bbox.top
+                #   layout 起点 -> 墨迹底 = asc + bbox.bottom
+                # 下留白要补上这段不对称量，墨迹才会在块内真正居中。
+                fs = self.body_fs()
+                asc = self.ascent(fs)
+                line_h = self._fb.line_height(fs, False, False) * 1.16
+                face = self._fb.pick("字", False, False, t.font_family)
+                bb = self._fb.get(face, fs).getbbox("字", anchor="ls")
+                ink_top = asc + bb[1]
+                ink_bottom = asc + bb[3]
+                skew = (line_h - ink_bottom) - ink_top
+                bottom_pad = max(0.0, vpad - skew)
+                block_h = vpad + content_h + bottom_pad
+
+                self.y = start + block_h
 
                 bg_ops: list[Op] = []
                 if t.quote_bg:
