@@ -144,8 +144,8 @@ textarea { resize: vertical; line-height: 1.65; font-family: var(--mono); font-s
 .count { color: var(--ink-3); font-size: 13px; }
 
 .docgrid {
-  display: grid; gap: 16px;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 }
 .doc {
   background: var(--card); border: 1px solid var(--line);
@@ -154,26 +154,30 @@ textarea { resize: vertical; line-height: 1.65; font-family: var(--mono); font-s
   transition: border-color .14s, box-shadow .14s;
 }
 .doc:hover { border-color: #cfd6e0; box-shadow: 0 2px 4px rgba(16,24,40,.06), 0 8px 22px rgba(16,24,40,.07); }
+/* 预览区固定正方形：宽度由栅格决定，用 aspect-ratio 让高度自动等于宽度 */
 .doc .thumb {
   position: relative; background: #f1f3f6; border-bottom: 1px solid var(--line-2);
-  height: 340px; overflow: hidden; display: block;
+  aspect-ratio: 1 / 1;
+  width: 100%;
+  overflow: hidden; display: block;
   /* 图片区做内凹感：浅灰底 + 内阴影，和信息区明确分开 */
   box-shadow: inset 0 -1px 0 var(--line);
 }
 .doc .thumb img {
-  width: 100%; display: block; object-fit: cover; object-position: top center;
-  height: 100%;
+  width: 100%; height: 100%; display: block;
+  /* contain：完整显示缩略图不裁切内容，四周用容器底色补足（正方形预览区） */
+  object-fit: contain; object-position: top center;
 }
 .doc .thumb.empty { display: grid; place-items: center; color: var(--ink-3); font-size: 13px; }
 /* 信息区：和图片区用底色 + 上边线强区分，避免把标题看成图里的文字 */
 .doc .meta {
-  padding: 12px 13px 13px;
-  display: flex; flex-direction: column; gap: 10px;
+  padding: 9px 10px 10px;
+  display: flex; flex-direction: column; gap: 8px;
   background: #fff;
   border-top: 1px solid var(--line);
 }
 .doc .title {
-  font-weight: 600; font-size: 14px; line-height: 1.4;
+  font-weight: 600; font-size: 13px; line-height: 1.35;
   /* 强制单行，超出用省略号，不换行也不撑高 */
   white-space: nowrap;
   overflow: hidden;

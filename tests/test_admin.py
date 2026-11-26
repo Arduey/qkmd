@@ -445,3 +445,31 @@ def test_edit_page_no_per_document_theme():
     ).read_text(encoding="utf-8")
     assert 'name="theme"' not in tpl
     assert "卡片样式跟随后台" in tpl
+
+
+def test_list_preview_is_square_and_compact():
+    """列表卡片：预览区必须是正方形，且整体要紧凑。
+
+    之前缩略图固定 height:340px，卡片又高又大。
+    """
+    from pathlib import Path
+
+    css = (
+        Path(__file__).resolve().parent.parent / "app" / "static" / "app.css"
+    ).read_text(encoding="utf-8")
+
+    thumb = css.split(".doc .thumb {", 1)[1].split("}", 1)[0]
+    assert "aspect-ratio: 1 / 1" in thumb, "预览区应为正方形"
+    assert "height: 340px" not in thumb, "不应再固定高度"
+
+    # contain 保证宽幅图完整可见，不被裁切
+    img = css.split(".doc .thumb img {", 1)[1].split("}", 1)[0]
+    assert "object-fit: contain" in img, "宽幅缩略图应完整显示而非裁切"
+
+    # 卡片密度：最小列宽要明显小于原来的 270px
+    grid = css.split(".docgrid {", 1)[1].split("}", 1)[0]
+    import re
+
+    m = re.search(r"minmax\((\d+)px", grid)
+    assert m, "应使用 minmax 控制卡片宽度"
+    assert int(m.group(1)) <= 220, f"卡片最小宽度仍偏大：{m.group(1)}px"
