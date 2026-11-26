@@ -444,3 +444,97 @@ def test_every_block_type_has_visible_text(name: str, md: str):
         colors = [t.fg, t.code_fg, t.heading_color or t.fg, t.quote_fg]
         n = max(_fg_pixels(im, c) for c in colors if c)
         assert n > 50, f"{name} 在 {tname} 主题下文字不可见（{n} 像素）"
+
+
+# ---------- 引用块居中 ----------
+
+def _text_bounds(im: Image.Image, fg: str, tol: int = 12, y_limit: int | None = None):
+    """返回文字像素的 (最左, 最右, 最上, 最下)。"""
+    t = tuple(int(fg.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
+    xs, ys = [], []
+    h = im.height if y_limit is None else y_limit
+    for y in range(h):
+        for x in range(im.width):
+            px = im.getpixel((x, y))
+            if all(abs(a - b) <= tol for a, b in zip(px, t)):
+                xs.append(x)
+                ys.append(y)
+    if not xs:
+        return None
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def test_quote_text_is_horizontally_centered():
+    """引用块文字必须水平居中：左右边距接近。"""
+    t = themes.get("linear")
+    md = "> 这是一行比较长的引用文字用于验证水平居中效果\n"
+    png = render.render_markdown(
+        "c", md, 600, "", scale_factor=2, theme=t, theme_name="linear", use_cache=False
+    )
+    im = _img(png).convert("RGB")
+    b = _text_bounds(im, t.fg)
+    assert b, "引用块应包含文字"
+    left, right, _, _ = b
+    left_gap = left
+    right_gap = im.width - right
+    assert abs(left_gap - right_gap) < 40, (
+        f"文字未居中：左边距 {left_gap}，右边距 {right_gap}"
+    )
+
+
+def test_quote_has_vertical_padding():
+    """引用块上下要有留白，形成垂直居中感。"""
+    t = themes.get("linear")
+    md = "> 一行引用\n"
+    png = render.render_markdown(
+        "v", md, 600, "", scale_factor=2, theme=t, theme_name="linear", use_cache=False
+    )
+    im = _img(png).convert("RGB")
+    # 引用底色 #141516
+    bg = (20, 21, 22)
+    rows = []
+    for y in range(im.height):
+        n = sum(
+            1
+            for x in range(0, im.width, 3)
+            if all(abs(a - b) <= 3 for a, b in zip(im.getpixel((x, y)), bg))
+        )
+        rows.append(n)
+    band = [y for y, n in enumerate(rows) if n > im.width // 6]
+    assert band, "应找到引用块底色区域"
+    text = _text_bounds(im, t.fg)
+    assert text, "应有文字"
+    top_gap = text[2] - band[0]
+    bottom_gap = band[-1] - text[3]
+    assert top_gap > 5 and bottom_gap > 5, (
+        f"垂直留白不足：上 {top_gap}px 下 {bottom_gap}px"
+    )
+
+
+def test_quote_center_can_be_disabled():
+    """quote_center=False 时回到左对齐。"""
+    t = themes.Theme(quote_center=False, page_bg="#ffffff", card_bg="#ffffff", fg="#000000")
+    md = "> 左对齐的引用文字内容\n"
+    png = render.render_markdown(
+        "d", md, 600, "", scale_factor=2, theme=t, theme_name="d", use_cache=False
+    )
+    im = _img(png).convert("RGB")
+    b = _text_bounds(im, "#000000")
+    assert b
+    assert b[0] < 120, f"关闭居中后应从左侧开始，实测最左 {b[0]}"
+
+
+def test_quote_bar_can_be_removed():
+    """quote_bar 置空则不画竖条（居中卡片样式）。"""
+    t = themes.Theme(quote_bar="", quote_bg="#eeeeee", page_bg="#ffffff", card_bg="#ffffff", fg="#000000")
+    png = render.render_markdown(
+        "nb", "> 无竖条引用\n", 600, "", scale_factor=2, theme=t, theme_name="nb", use_cache=False
+    )
+    im = _img(png).convert("RGB")
+    # 不应出现明显的深色竖条列
+    dark_cols = 0
+    for x in range(im.width):
+        n = sum(1 for y in range(im.height) if sum(im.getpixel((x, y))) < 300)
+        if n > im.height // 2:
+            dark_cols += 1
+    assert dark_cols <= 2, f"不应有贯穿竖条，检测到 {dark_cols} 列"

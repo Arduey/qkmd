@@ -115,6 +115,8 @@ class Theme:
     quote_radius: float = 0.0  # 右侧圆角（CSS 的 0 12px 12px 0）
     quote_shadow: bool = False
     quote_bar_width: float = 3.5
+    quote_padding_y: float = 10.0  # 引用块上下留白（文字垂直居中）
+    quote_center: bool = True  # 引用块文字水平居中
 
 
 @dataclass
@@ -388,15 +390,24 @@ class Layout:
         color: str,
         mono: bool = False,
         line_gap: float = 1.16,
+        align: str = "left",
     ) -> float:
         lines = self.wrap(words, max_w, size, mono)
         asc = self.ascent(size, mono)
         lh = self._fb.line_height(size, False, mono) * line_gap
         for line in lines:
             top = self.y
+            # 居中：按本行实际宽度算出左偏移
+            line_x = x
+            if align == "center" and line:
+                lw = sum(self.measure(w.text, size, mono or w.code, w.bold) for w in line)
+                line_x = x + max(0.0, (max_w - lw) / 2)
+            elif align == "right" and line:
+                lw = sum(self.measure(w.text, size, mono or w.code, w.bold) for w in line)
+                line_x = x + max(0.0, max_w - lw)
             if any(w.code for w in line):
                 # 行内代码底色
-                cx = x
+                cx = line_x
                 for w in line:
                     ww = self.measure(w.text, size, mono or w.code, w.bold)
                     if w.code:
@@ -409,9 +420,9 @@ class Layout:
                             self.px(4),
                         )
                     cx += ww
-            self.text_run(x, top, line, size, color, mono)
+            self.text_run(line_x, top, line, size, color, mono)
             # 链接下划线 / 删除线
-            cx = x
+            cx = line_x
             for w in line:
                 ww = self.measure(w.text, size, mono or w.code, w.bold)
                 if w.link and not w.code:
@@ -448,6 +459,7 @@ class Layout:
         width: float,
         marker: str | None = None,
         marker_color: str | None = None,
+        align: str = "left",
     ) -> None:
         t = self.theme
         first = True
@@ -462,7 +474,14 @@ class Layout:
                 start_y = self.y
                 if first and marker:
                     self.text_run(x, start_y, [Word(marker, bold=True)], fs, marker_color or head_color)
-                self.draw_lines(words, x + (self.px(24) if first and marker else 0), width - (self.px(24) if first and marker else 0), fs, head_color)
+                self.draw_lines(
+                    words,
+                    x + (self.px(24) if first and marker else 0),
+                    width - (self.px(24) if first and marker else 0),
+                    fs,
+                    head_color,
+                    align=align,
+                )
                 if b.level <= 2:
                     self.space(self.px(6))
                     self.line(x, self.y, width, t.border_soft, max(1.0, self.px(1)))
@@ -481,6 +500,7 @@ class Layout:
                     width - (self.px(24) if first and marker else 0),
                     self.body_fs(),
                     t.fg,
+                    align=align,
                 )
                 self.space(self.px(t.para_gap))
                 first = False
@@ -510,7 +530,13 @@ class Layout:
                 # 记住文字的起始位置：底色必须画在文字「下面」，
                 # 否则渲染时底色矩形会盖住已追加的文字（曾经就是这样导致引用块空白）
                 text_from = len(self.ops)
-                self.blocks(b.blocks, inner_x, inner_w)
+                # 引用块文字水平居中；上下留白让它垂直居中
+                vpad = self.px(t.quote_padding_y)
+                self.y += vpad
+                self.blocks(
+                    b.blocks, inner_x, inner_w, align="center" if t.quote_center else "left"
+                )
+                self.y += vpad
                 block_h = max(0.0, self.y - start)
 
                 bg_ops: list[Op] = []
@@ -526,11 +552,12 @@ class Layout:
                     self.rect(bar_x, start, width, block_h, t.quote_bg, self.px(t.quote_radius))
                     bg_ops.extend(self.ops[before:])
                     del self.ops[before:]
-                # 左侧竖条
-                before = len(self.ops)
-                self.rect(bar_x, start, bar_w, block_h, t.quote_bar, self.px(1.5))
-                bg_ops.extend(self.ops[before:])
-                del self.ops[before:]
+                # 左侧竖条（quote_bar 置空可关闭，居中卡片样式通常不需要）
+                if t.quote_bar:
+                    before = len(self.ops)
+                    self.rect(bar_x, start, bar_w, block_h, t.quote_bar, self.px(1.5))
+                    bg_ops.extend(self.ops[before:])
+                    del self.ops[before:]
 
                 # 插到文字之前
                 self.ops[text_from:text_from] = bg_ops
