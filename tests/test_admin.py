@@ -462,9 +462,11 @@ def test_list_preview_is_square_and_compact():
     assert "aspect-ratio: 1 / 1" in thumb, "预览区应为正方形"
     assert "height: 340px" not in thumb, "不应再固定高度"
 
-    # contain 保证宽幅图完整可见，不被裁切
+    # 缩略图要「放大填满」预览区：cover 让短图撑满高度、长图从顶部裁切
     img = css.split(".doc .thumb img {", 1)[1].split("}", 1)[0]
-    assert "object-fit: contain" in img, "宽幅缩略图应完整显示而非裁切"
+    assert "object-fit: cover" in img, "缩略图应填满预览区（cover），不能留白"
+    assert "object-position: top center" in img, "应从顶部开始取，保住文档标题"
+    assert "width: 100%" in img and "height: 100%" in img, "图片应铺满预览区"
 
     # 卡片密度：最小列宽要明显小于原来的 270px
     grid = css.split(".docgrid {", 1)[1].split("}", 1)[0]

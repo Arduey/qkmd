@@ -164,9 +164,14 @@ textarea { resize: vertical; line-height: 1.65; font-family: var(--mono); font-s
   box-shadow: inset 0 -1px 0 var(--line);
 }
 .doc .thumb img {
-  width: 100%; height: 100%; display: block;
-  /* contain：完整显示缩略图不裁切内容，四周用容器底色补足（正方形预览区） */
-  object-fit: contain; object-position: top center;
+  /* 放大填满正方形：短图（宽幅）会被放大到撑满高度，长图则从顶部裁切。
+     两侧或下方多出的部分由 .thumb 的 overflow:hidden 裁掉。 */
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  /* 文档的标题在顶部，优先保留上边内容 */
+  object-position: top center;
 }
 .doc .thumb.empty { display: grid; place-items: center; color: var(--ink-3); font-size: 13px; }
 /* 信息区：和图片区用底色 + 上边线强区分，避免把标题看成图里的文字 */
